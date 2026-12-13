@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+import { createPlatformAdapter } from "../src/adapters/platform.adapter";
+import {
+  LedgerStorageService,
+  computeBudgetStatus,
+  computeCategoryBreakdown,
+  computeMonthlyCashflow,
+  computeNetWorth,
+  computeWalletBalances,
+  createDefaultSeedSnapshot,
+  exportTransactionsToCsv,
+  mergeSnapshotsLww,
+} from "../src/services/ledger-storage.service";
+
+describe("LedgerStorageService — Kế toán Tất định & Local-First", () => {
+  it("tính chính xác số dư từng ví, tách bạch Dòng tiền tháng với Chuyển khoản và Nợ trả sau", () => {
+    const snapshot = createDefaultSeedSnapshot("2026-12-07T08:00:00.000Z");
+    const balances = computeWalletBalances(snapshot.wallets, snapshot.transactions);
+
+    // MB Bank: 5.000.000 (đầu kỳ) + 10.000.000 (lương) - 500.000 (chuyển trả SPayLater) = 14.500.000
+    expect(balances.wallet_mb).toBe(14_500_000);
+    // Tiền mặt: 650.000 - 80.000 = 570.000
+    expect(balances.wallet_cash).toBe(570_000);
+    // Shopee PayLater: -950.000 + 500.000 = -450.000 (còn nợ 450.000)
+    expect(balances.wallet_spay).toBe(-450_000);
+
+    // Dòng tiền tháng 12: tính Chi tiêu trực tiếp (80k) + Trả nợ sang ví credit SPayLater (500k) = 580k;
+    // KHÔNG tính chuyển sang ZaloPay (để dành chi tiêu) hay chuyển sang Quỹ chung (cất quỹ ngoài tổng)
+    const txWithInternalAndFund = [
+      ...snapshot.transactions,
+      {
+        id: "tx_internal_zlp",
+        type: "transfer" as const,
+        amount: 1_000_000,
+        accountId: "wallet_mb",
+        toAccountId: "wallet_zalopay",
+        note: "MB → ZaloPay",
+        occurredOn: "2026-12-07",
+        createdAt: "2026-12-07T08:00:00.000Z",
+        updatedAt: "2026-12-07T08:00:00.000Z",
+      },
+      {
+        id: "tx_save_fund",
+        type: "transfer" as const,
+        amount: 5_000_000,
+        accountId: "wallet_mb",
+        toAccountId: "wallet_fund",
+        note: "MB → Quỹ chung",
+        occurredOn: "2026-12-07",
+        createdAt: "2026-12-07T08:00:00.000Z",
+        updatedAt: "2026-12-07T08:00:00.000Z",
+      },
+    ];
+    // Dòng tiền tháng 12:
+    // - Thu nhập thực dùng = 10.000.000 (Lương) - 5.000.000 (cất tích lũy sang Quỹ chung excludeFromTotal) = 5.000.000
+    // - Chi tiêu = 80.000 (chi trực tiếp) + 500.000 (trả nợ sang ví credit SPayLater) = 580.000
+    // - Chuyển sang ZaloPay (1.000.000) là phần để dành chi tiêu -> KHÔNG trừ vào Thu nhập và KHÔNG cộng vào Chi tiêu
+    const cashflow = computeMonthlyCashflow(
+      txWithInternalAndFund,
+      "2026-12",
+      snapshot.wallets
+    );
+    expect(cashflow.grossIncome).toBe(10_000_000);
+    expect(cashflow.savingsOutflow).toBe(5_000_000);
+    expect(cashflow.totalIncome).toBe(5_000_000);
+    expect(cashflow.directExpense).toBe(80_000);
+    expect(cashflow.debtRepayment).toBe(500_000);
+    expect(cashflow.totalExpense).toBe(580_000);
+    expect(cashflow.netCashflow).toBe(4_420_000);
+
+    // Tài sản ròng: Quỹ chung (2.500.000, excludeFromTotal: true) KHÔNG tính vào Tài sản có
+    const netWorth = computeNetWorth(snapshot.wallets, balances);
+    expect(netWorth.totalAssets).toBe(14_500_000 + 570_000 + 350_000);
+    expect(netWorth.totalLiabilities).toBe(450_000);
+    expect(netWorth.netWorth).toBe(14_970_000);
+    expect(netWorth.excludedTotal).toBe(2_500_000);
+  });
+
+  it("tính đúng tỷ trọng danh mục, trạng thái ngân sách và xuất CSV UTF-8 BOM", () => {
+    const snapshot = createDefaultSeedSnapshot("2026-12-07T08:00:00.000Z");
+
+    const breakdown = computeCategoryBreakdown({
+      transactions: snapshot.transactions,
+      categories: snapshot.categories,
+      type: "expense",
+      period: "month",
+      monthKey: "2026-12",
+    });
+    expect(breakdown).toHaveLength(1);
+    expect(breakdown[0].categoryName).toBe("Ăn uống");
+    expect(breakdown[0].percentage).toBe(100);
+
+    const budget = computeBudgetStatus(
+      snapshot.budgets,
+      snapshot.transactions,
+      "2026-12",
+      new Date("2026-12-07T08:00:00.000Z")
+    );
+    expect(budget.limit).toBe(8_000_000);
+    expect(budget.spent).toBe(80_000);
+    expect(budget.remaining).toBe(7_920_000);
+    expect(budget.percentUsed).toBe(1);
+    expect(budget.safeDailySpend).toBeGreaterThan(0);
+
+    const csv = exportTransactionsToCsv(snapshot);
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    expect(csv).toContain("Ăn tối");
+    expect(csv).toContain("Shopee PayLater");
+  });
+
+  it("hợp nhất hai chiều Last-Write-Wins (LWW) tôn trọng bản ghi mới hơn và xóa mềm tombstone", async () => {
+    const adapter = createPlatformAdapter({ forceWebMode: true });
+    const service = new LedgerStorageService(adapter);
+
+    const local = await service.loadOrSeedSnapshot();
+    const deletedLocal = await service.softDeleteTransaction(local, "tx_seed_dinner");
+
+    const olderRemote = createDefaultSeedSnapshot("2026-01-01T00:00:00.000Z");
+    const merged = mergeSnapshotsLww(deletedLocal, olderRemote);
+
+    const dinner = merged.transactions.find((t) => t.id === "tx_seed_dinner");
+    expect(dinner?.deletedAt).toBeDefined();
+  });
+});

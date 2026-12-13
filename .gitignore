@@ -1,0 +1,20 @@
+# Dependencies & Build artifacts
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Môi trường & Bí mật
+.env
+.env.local
+.env.*.local
+
+# Ký Android APK
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# Hệ điều hành
+.DS_Store
+Thumbs.db

@@ -1,0 +1,25 @@
+/* Hệ thống Design Tokens — Phong cách Clean Fintech Emerald & Slate */
+:root {
+  --color-primary: #059669;
+  --color-primary-hover: #047857;
+  --color-primary-soft: #ecfdf5;
+
+  --color-income: #059669;
+  --color-expense: #e11d48;
+  --color-transfer: #0284c7;
+
+  --color-bg-canvas: #f8fafc;
+  --color-bg-surface: #ffffff;
+  --color-border: #e2e8f0;
+
+  --color-ink-primary: #0f172a;
+  --color-ink-secondary: #475569;
+  --color-ink-muted: #64748b;
+
+  /* Vùng an toàn tai thỏ iOS/Android & Zalo Mini App */
+  --safe-top: var(--zaui-safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--zaui-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  /* Khoảng đệm an toàn bên phải Header tránh đè cụm Capsule Button (... | X) của Zalo */
+  --zalo-capsule-safe-right: 96px;
+  --bottom-nav-height: 70px;
+}
