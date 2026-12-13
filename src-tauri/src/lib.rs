@@ -5,7 +5,10 @@ use wallet_core::{
     sync::{
         fetch_ingest_logs, fetch_notification_rules, save_notification_rules, sync_bidirectional,
     },
+    updater::{check_github_release, download_apk_to_file, ReleaseUpdateInfo},
 };
+
+const GITHUB_RELEASE_REPO: &str = "nvdatsqtt/personal-wallet";
 
 /// Trạng thái dùng chung của ứng dụng chứa kết nối SQLite cục bộ.
 pub struct AppState {
@@ -74,6 +77,27 @@ async fn cloud_save_notification_rules(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn check_app_update(app: tauri::AppHandle) -> Result<ReleaseUpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    check_github_release(GITHUB_RELEASE_REPO, &current)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn download_update_apk(
+    app: tauri::AppHandle,
+    download_url: String,
+) -> Result<String, String> {
+    let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    let apk_path = cache_dir.join("updates").join("personal-wallet-update.apk");
+    download_apk_to_file(&download_url, &apk_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(apk_path.to_string_lossy().to_string())
+}
+
 /// Điểm khởi chạy chung cho cả Android (`mobile_entry_point`) và Desktop.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -96,7 +120,9 @@ pub fn run() {
             cloud_sync,
             cloud_fetch_ingest_logs,
             cloud_get_notification_rules,
-            cloud_save_notification_rules
+            cloud_save_notification_rules,
+            check_app_update,
+            download_update_apk
         ])
         .run(tauri::generate_context!())
         .expect("Khởi chạy ứng dụng Sổ Thu Chi thất bại");

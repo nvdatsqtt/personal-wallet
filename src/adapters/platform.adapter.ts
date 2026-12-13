@@ -14,6 +14,16 @@ export interface IngestLogRecord {
   created_at: string;
 }
 
+export interface ReleaseUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  apkDownloadUrl?: string | null;
+  apkSizeBytes?: number | null;
+  releaseNotes: string;
+}
+
 /**
  * Giao diện trừu tượng hóa nền tảng thực thi (Tauri Android/Desktop Rust SQLite hoặc Web/Vitest localStorage).
  */
@@ -58,10 +68,16 @@ export interface PlatformAdapter {
     rules?: NotificationFilterRules;
     message: string;
   }>;
+  checkAppUpdate(): Promise<ReleaseUpdateInfo>;
+  downloadUpdateApk(downloadUrl: string): Promise<string>;
+  installDownloadedApk(apkPath: string): string;
 }
 
 interface TauriRuntimeWindow extends Window {
   __TAURI_INTERNALS__?: unknown;
+  PersonalWalletAndroid?: {
+    installApk(apkPath: string): string;
+  };
 }
 
 const STORAGE_PREFIX = "pw_wallet::";
@@ -226,6 +242,53 @@ export function createPlatformAdapter(options?: {
     );
   };
 
+  const checkAppUpdate = async (): Promise<ReleaseUpdateInfo> => {
+    if (isNativeTauri()) {
+      return invoke<ReleaseUpdateInfo>("check_app_update");
+    }
+    const res = await fetch(
+      "https://api.github.com/repos/nvdatsqtt/personal-wallet/releases/latest",
+      { headers: { Accept: "application/vnd.github+json" } }
+    );
+    if (!res.ok) {
+      throw new Error(`Không kiểm tra được bản cập nhật (HTTP ${res.status}).`);
+    }
+    const data = (await res.json()) as {
+      tag_name?: string;
+      html_url?: string;
+      body?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
+    };
+    const latest = (data.tag_name || "").replace(/^v/i, "");
+    const apk = (data.assets || []).find((a) =>
+      (a.name || "").toLowerCase().endsWith(".apk")
+    );
+    return {
+      currentVersion: "0.1.1",
+      latestVersion: latest,
+      hasUpdate: Boolean(latest && latest !== "0.1.1"),
+      releaseUrl: data.html_url || "https://github.com/nvdatsqtt/personal-wallet/releases",
+      apkDownloadUrl: apk?.browser_download_url || null,
+      apkSizeBytes: apk?.size || null,
+      releaseNotes: data.body || "",
+    };
+  };
+
+  const downloadUpdateApk = async (downloadUrl: string): Promise<string> => {
+    if (!isNativeTauri()) {
+      throw new Error("Chỉ hỗ trợ tải & cài đè trực tiếp trên ứng dụng Android.");
+    }
+    return invoke<string>("download_update_apk", { downloadUrl });
+  };
+
+  const installDownloadedApk = (apkPath: string): string => {
+    const bridge = (window as TauriRuntimeWindow).PersonalWalletAndroid;
+    if (!bridge) {
+      return "ERROR:Thiết bị hiện tại chưa hỗ trợ trình cài đặt APK nội bộ.";
+    }
+    return bridge.installApk(apkPath);
+  };
+
   return {
     isNativeTauri,
     getUserProfile,
@@ -236,6 +299,9 @@ export function createPlatformAdapter(options?: {
     fetchIngestLogs,
     getNotificationRules,
     saveNotificationRules,
+    checkAppUpdate,
+    downloadUpdateApk,
+    installDownloadedApk,
   };
 }
 

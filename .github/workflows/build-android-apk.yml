@@ -105,6 +105,9 @@ jobs:
             npx tauri android init --ci
           fi
 
+      - name: Patch Android In-App Updater
+        run: node scripts/patch-android-updater.mjs
+
       - name: Build Android APK (aarch64)
         shell: bash
         run: |

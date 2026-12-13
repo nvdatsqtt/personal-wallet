@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { CategoryIcon } from "../components/common/CategoryIcon";
+import { AppUpdaterCard } from "../components/settings/AppUpdaterCard";
 import { NotificationRulesPanel } from "../components/settings/NotificationRulesPanel";
 import { CloudSyncClient } from "../services/cloud-sync.client";
 import { exportTransactionsToCsv } from "../services/ledger-storage.service";
@@ -445,6 +446,9 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
       </section>
+
+      {/* Kiểm tra và tự động cập nhật phiên bản APK */}
+      <AppUpdaterCard onToast={showToast} />
     </div>
   );
 };
