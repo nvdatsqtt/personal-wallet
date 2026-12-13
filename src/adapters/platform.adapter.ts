@@ -4,6 +4,7 @@ import type {
   SyncResponsePayload,
   ZaloUserProfile,
 } from "../../shared/ledger.types";
+import type { NotificationFilterRules } from "../../shared/notification-rules";
 import { expenseEnv } from "../config/env";
 
 export interface IngestLogRecord {
@@ -36,6 +37,25 @@ export interface PlatformAdapter {
   }): Promise<{
     ok: boolean;
     logs: IngestLogRecord[];
+    message: string;
+  }>;
+  getNotificationRules(params: {
+    baseUrl: string;
+    syncPasskey: string;
+    userId: string;
+  }): Promise<{
+    ok: boolean;
+    rules?: NotificationFilterRules;
+    message: string;
+  }>;
+  saveNotificationRules(params: {
+    baseUrl: string;
+    syncPasskey: string;
+    userId: string;
+    rules: NotificationFilterRules;
+  }): Promise<{
+    ok: boolean;
+    rules?: NotificationFilterRules;
     message: string;
   }>;
 }
@@ -168,6 +188,44 @@ export function createPlatformAdapter(options?: {
     );
   };
 
+  const getNotificationRules = async (params: {
+    baseUrl: string;
+    syncPasskey: string;
+    userId: string;
+  }): Promise<{ ok: boolean; rules?: NotificationFilterRules; message: string }> => {
+    if (!isNativeTauri()) {
+      throw new Error("getNotificationRules qua IPC chỉ khả dụng trong Tauri native.");
+    }
+    return invoke<{ ok: boolean; rules?: NotificationFilterRules; message: string }>(
+      "cloud_get_notification_rules",
+      {
+        baseUrl: params.baseUrl,
+        syncPasskey: params.syncPasskey,
+        userId: params.userId,
+      }
+    );
+  };
+
+  const saveNotificationRules = async (params: {
+    baseUrl: string;
+    syncPasskey: string;
+    userId: string;
+    rules: NotificationFilterRules;
+  }): Promise<{ ok: boolean; rules?: NotificationFilterRules; message: string }> => {
+    if (!isNativeTauri()) {
+      throw new Error("saveNotificationRules qua IPC chỉ khả dụng trong Tauri native.");
+    }
+    return invoke<{ ok: boolean; rules?: NotificationFilterRules; message: string }>(
+      "cloud_save_notification_rules",
+      {
+        baseUrl: params.baseUrl,
+        syncPasskey: params.syncPasskey,
+        userId: params.userId,
+        rules: params.rules,
+      }
+    );
+  };
+
   return {
     isNativeTauri,
     getUserProfile,
@@ -176,6 +234,8 @@ export function createPlatformAdapter(options?: {
     removeStorageItem,
     cloudSync,
     fetchIngestLogs,
+    getNotificationRules,
+    saveNotificationRules,
   };
 }
 

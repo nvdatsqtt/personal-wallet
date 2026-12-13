@@ -2,7 +2,9 @@ use serde_json::Value;
 use tauri::{Manager, State};
 use wallet_core::{
     storage::SqliteKvStore,
-    sync::{fetch_ingest_logs, sync_bidirectional},
+    sync::{
+        fetch_ingest_logs, fetch_notification_rules, save_notification_rules, sync_bidirectional,
+    },
 };
 
 /// Trạng thái dùng chung của ứng dụng chứa kết nối SQLite cục bộ.
@@ -49,6 +51,29 @@ async fn cloud_fetch_ingest_logs(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn cloud_get_notification_rules(
+    base_url: String,
+    sync_passkey: String,
+    user_id: String,
+) -> Result<Value, String> {
+    fetch_notification_rules(&base_url, &sync_passkey, &user_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cloud_save_notification_rules(
+    base_url: String,
+    sync_passkey: String,
+    user_id: String,
+    rules: Value,
+) -> Result<Value, String> {
+    save_notification_rules(&base_url, &sync_passkey, &user_id, rules)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Điểm khởi chạy chung cho cả Android (`mobile_entry_point`) và Desktop.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -69,7 +94,9 @@ pub fn run() {
             storage_set,
             storage_remove,
             cloud_sync,
-            cloud_fetch_ingest_logs
+            cloud_fetch_ingest_logs,
+            cloud_get_notification_rules,
+            cloud_save_notification_rules
         ])
         .run(tauri::generate_context!())
         .expect("Khởi chạy ứng dụng Sổ Thu Chi thất bại");

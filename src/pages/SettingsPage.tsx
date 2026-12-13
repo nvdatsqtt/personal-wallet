@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { CategoryIcon } from "../components/common/CategoryIcon";
+import { NotificationRulesPanel } from "../components/settings/NotificationRulesPanel";
 import { CloudSyncClient } from "../services/cloud-sync.client";
 import { exportTransactionsToCsv } from "../services/ledger-storage.service";
 import { useLedger } from "../state/ledger-context";
@@ -56,6 +57,10 @@ export const SettingsPage: React.FC = () => {
   >([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [logsLoadedOnce, setLogsLoadedOnce] = useState(false);
+  const [sampleNotification, setSampleNotification] = useState<{
+    source?: string;
+    text: string;
+  } | null>(null);
 
   const handleLoadIngestLogs = async () => {
     setLoadingLogs(true);
@@ -336,6 +341,17 @@ export const SettingsPage: React.FC = () => {
         <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
       </Link>
 
+      {/* Bộ lọc thông báo biến động số dư chống rác */}
+      <NotificationRulesPanel
+        apiUrl={apiUrl || cloudSettings.syncApiUrl}
+        syncPasskey={syncPasskey || cloudSettings.syncPasskey || ""}
+        syncUserId={syncUserId || cloudSettings.syncUserId || user?.id || "owner_default"}
+        wallets={snapshot.wallets}
+        categories={snapshot.categories}
+        onToast={showToast}
+        sampleNotification={sampleNotification}
+      />
+
       {/* Nhật ký Webhook MacroDroid (Debug trực tiếp trên điện thoại) */}
       <section className="rounded-2xl bg-white border border-slate-200/80 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -373,9 +389,23 @@ export const SettingsPage: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-slate-800 break-words">{log.raw_text}</p>
-                  <p className="text-[10px] text-slate-400 font-mono">
-                    ID: {log.transaction_id}
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] text-slate-400 font-mono truncate">
+                      ID: {log.transaction_id}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSampleNotification({
+                          source: log.source,
+                          text: log.raw_text,
+                        })
+                      }
+                      className="text-[11px] font-semibold text-[#059669] hover:underline shrink-0 cursor-pointer"
+                    >
+                      Thử lọc mẫu này
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

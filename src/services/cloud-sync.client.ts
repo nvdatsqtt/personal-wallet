@@ -3,6 +3,7 @@ import type {
   SyncRequestPayload,
   SyncResponsePayload,
 } from "../../shared/ledger.types";
+import type { NotificationFilterRules } from "../../shared/notification-rules";
 import type {
   IngestLogRecord,
   PlatformAdapter,
@@ -240,6 +241,170 @@ export class CloudSyncClient {
         ok: false,
         logs: [],
         message: "Không thể kết nối máy chủ để tải nhật ký thông báo.",
+      };
+    }
+  }
+
+  /**
+   * Tải bộ quy tắc lọc chống thông báo rác từ Cloud (`/api/notification-rules`).
+   */
+  async getNotificationRules(auth: {
+    syncPasskey?: string;
+    zaloUserId?: string;
+  }): Promise<{
+    ok: boolean;
+    rules?: NotificationFilterRules;
+    message: string;
+  }> {
+    let validUrl: string;
+    try {
+      validUrl = validateCloudApiUrl(this.baseUrl);
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : "URL không hợp lệ.",
+      };
+    }
+
+    const cleanPasskey = (auth.syncPasskey || "").trim();
+    if (!cleanPasskey) {
+      return {
+        ok: false,
+        message: "Vui lòng nhập Mã khóa đồng bộ (Sync Passkey) trước khi tải quy tắc lọc.",
+      };
+    }
+
+    const cleanUserId = (auth.zaloUserId || "").trim() || "owner_default";
+    if (this.adapter?.isNativeTauri()) {
+      try {
+        return await this.adapter.getNotificationRules({
+          baseUrl: validUrl,
+          syncPasskey: cleanPasskey,
+          userId: cleanUserId,
+        });
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Không tải được quy tắc lọc từ Rust.",
+        };
+      }
+    }
+
+    try {
+      const response = await this.fetchImpl(`${validUrl}/api/notification-rules`, {
+        method: "GET",
+        headers: {
+          "X-Sync-Passkey": cleanPasskey,
+          "X-Zalo-User-Id": cleanUserId,
+        },
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        rules?: NotificationFilterRules;
+        message?: string;
+      } | null;
+      if (!response.ok || !data?.ok) {
+        return {
+          ok: false,
+          message: data?.message || `Không tải được quy tắc lọc (HTTP ${response.status}).`,
+        };
+      }
+      return {
+        ok: true,
+        rules: data.rules,
+        message: data.message || "Đã tải bộ quy tắc lọc thông báo.",
+      };
+    } catch {
+      return {
+        ok: false,
+        message: "Không thể kết nối máy chủ để tải quy tắc lọc.",
+      };
+    }
+  }
+
+  /**
+   * Lưu bộ quy tắc lọc chống thông báo rác lên Cloud (`PUT /api/notification-rules`).
+   */
+  async saveNotificationRules(auth: {
+    syncPasskey?: string;
+    zaloUserId?: string;
+    rules: NotificationFilterRules;
+  }): Promise<{
+    ok: boolean;
+    rules?: NotificationFilterRules;
+    message: string;
+  }> {
+    let validUrl: string;
+    try {
+      validUrl = validateCloudApiUrl(this.baseUrl);
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : "URL không hợp lệ.",
+      };
+    }
+
+    const cleanPasskey = (auth.syncPasskey || "").trim();
+    if (!cleanPasskey) {
+      return {
+        ok: false,
+        message: "Vui lòng nhập Mã khóa đồng bộ (Sync Passkey) trước khi lưu quy tắc lọc.",
+      };
+    }
+
+    const cleanUserId = (auth.zaloUserId || "").trim() || "owner_default";
+    if (this.adapter?.isNativeTauri()) {
+      try {
+        return await this.adapter.saveNotificationRules({
+          baseUrl: validUrl,
+          syncPasskey: cleanPasskey,
+          userId: cleanUserId,
+          rules: auth.rules,
+        });
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Không lưu được quy tắc lọc từ Rust.",
+        };
+      }
+    }
+
+    try {
+      const response = await this.fetchImpl(`${validUrl}/api/notification-rules`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Sync-Passkey": cleanPasskey,
+          "X-Zalo-User-Id": cleanUserId,
+        },
+        body: JSON.stringify({ rules: auth.rules }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        rules?: NotificationFilterRules;
+        message?: string;
+      } | null;
+      if (!response.ok || !data?.ok) {
+        return {
+          ok: false,
+          message: data?.message || `Không lưu được quy tắc lọc (HTTP ${response.status}).`,
+        };
+      }
+      return {
+        ok: true,
+        rules: data.rules,
+        message: data.message || "Đã lưu bộ quy tắc lọc lên Cloud.",
+      };
+    } catch {
+      return {
+        ok: false,
+        message: "Không thể kết nối máy chủ để lưu quy tắc lọc.",
       };
     }
   }

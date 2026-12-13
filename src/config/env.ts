@@ -7,6 +7,18 @@ export interface ExpenseEnvConfig {
 const DEFAULT_SYNC_API_URL = "https://zalo-expense-miniapp.vercel.app";
 const DEFAULT_SYNC_USER_ID = "owner_default";
 
+function resolveWebSameOriginFallback(): string {
+  if (typeof window === "undefined") return DEFAULT_SYNC_API_URL;
+  const isTauri = "__TAURI_INTERNALS__" in window;
+  if (isTauri) return DEFAULT_SYNC_API_URL;
+  const { protocol, hostname, origin } = window.location;
+  const isLocal = hostname === "localhost" || hostname === "127.0.0.1";
+  if (protocol === "https:" && !isLocal && origin) {
+    return origin.replace(/\/+$/, "");
+  }
+  return DEFAULT_SYNC_API_URL;
+}
+
 /**
  * Đọc và chuẩn hóa các biến môi trường Vite cho ứng dụng Sổ Thu Chi độc lập.
  *
@@ -18,14 +30,12 @@ export function loadExpenseEnv(
     Record<string, string | undefined>
   >
 ): ExpenseEnvConfig {
-  const rawUrl = (source.VITE_SYNC_API_URL ?? DEFAULT_SYNC_API_URL)
-    .trim()
-    .replace(/\/+$/, "");
+  const rawUrl = (source.VITE_SYNC_API_URL ?? "").trim().replace(/\/+$/, "");
   const rawUserId = (source.VITE_SYNC_USER_ID ?? DEFAULT_SYNC_USER_ID).trim();
 
   return {
     appName: (source.VITE_APP_NAME || "Sổ Thu Chi").trim() || "Sổ Thu Chi",
-    syncApiUrl: rawUrl || DEFAULT_SYNC_API_URL,
+    syncApiUrl: rawUrl || resolveWebSameOriginFallback(),
     defaultSyncUserId: rawUserId || DEFAULT_SYNC_USER_ID,
   };
 }

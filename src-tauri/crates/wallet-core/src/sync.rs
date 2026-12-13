@@ -144,6 +144,95 @@ pub async fn fetch_ingest_logs(
     Ok(data)
 }
 
+/// Đọc bộ quy tắc lọc chống thông báo rác từ `GET /api/notification-rules`.
+pub async fn fetch_notification_rules(
+    base_url: &str,
+    sync_passkey: &str,
+    user_id: &str,
+) -> Result<Value, SyncError> {
+    let valid_url = validate_cloud_api_url(base_url)?;
+    let clean_passkey = sync_passkey.trim();
+    if clean_passkey.is_empty() {
+        return Ok(json!({
+            "ok": false,
+            "message": "Vui lòng nhập Mã khóa đồng bộ (Sync Passkey) trước khi tải quy tắc lọc."
+        }));
+    }
+
+    let effective_user_id = normalize_sync_user_id(user_id);
+    let client = Client::builder()
+        .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .build()?;
+
+    let response = client
+        .get(format!("{valid_url}/api/notification-rules"))
+        .header("X-Sync-Passkey", clean_passkey)
+        .header("X-Zalo-User-Id", &effective_user_id)
+        .send()
+        .await?;
+
+    let status = response.status().as_u16();
+    let mut data: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    if let Some(obj) = data.as_object_mut() {
+        if status >= 400 && !obj.contains_key("ok") {
+            obj.insert("ok".to_string(), json!(false));
+        }
+        if !obj.contains_key("message") {
+            obj.insert(
+                "message".to_string(),
+                json!(format!("Phản hồi quy tắc lọc (HTTP {status}).")),
+            );
+        }
+    }
+    Ok(data)
+}
+
+/// Lưu bộ quy tắc lọc chống thông báo rác lên Cloud qua `PUT /api/notification-rules`.
+pub async fn save_notification_rules(
+    base_url: &str,
+    sync_passkey: &str,
+    user_id: &str,
+    rules: Value,
+) -> Result<Value, SyncError> {
+    let valid_url = validate_cloud_api_url(base_url)?;
+    let clean_passkey = sync_passkey.trim();
+    if clean_passkey.is_empty() {
+        return Ok(json!({
+            "ok": false,
+            "message": "Vui lòng nhập Mã khóa đồng bộ (Sync Passkey) trước khi lưu quy tắc lọc."
+        }));
+    }
+
+    let effective_user_id = normalize_sync_user_id(user_id);
+    let client = Client::builder()
+        .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .build()?;
+
+    let response = client
+        .put(format!("{valid_url}/api/notification-rules"))
+        .header("Content-Type", "application/json")
+        .header("X-Sync-Passkey", clean_passkey)
+        .header("X-Zalo-User-Id", &effective_user_id)
+        .json(&json!({ "rules": rules }))
+        .send()
+        .await?;
+
+    let status = response.status().as_u16();
+    let mut data: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    if let Some(obj) = data.as_object_mut() {
+        if status >= 400 && !obj.contains_key("ok") {
+            obj.insert("ok".to_string(), json!(false));
+        }
+        if !obj.contains_key("message") {
+            obj.insert(
+                "message".to_string(),
+                json!(format!("Phản hồi lưu quy tắc lọc (HTTP {status}).")),
+            );
+        }
+    }
+    Ok(data)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
