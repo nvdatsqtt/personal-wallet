@@ -106,7 +106,19 @@ jobs:
           fi
 
       - name: Build Android APK (aarch64)
-        run: npx tauri android build --apk --target aarch64
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Build APK lan thu $attempt..."
+            if npx tauri android build --apk --target aarch64; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gap loi tam thoi (vi du Maven 429), cho 20s roi thu lai..."
+              sleep 20
+            fi
+          done
+          exit 1
 
       - name: Ký APK (Release Keystore hoặc Debug Keystore tạm)
         shell: bash

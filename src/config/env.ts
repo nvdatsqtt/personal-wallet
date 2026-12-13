@@ -4,7 +4,7 @@ export interface ExpenseEnvConfig {
   defaultSyncUserId: string;
 }
 
-const DEFAULT_SYNC_API_URL = "https://zalo-expense-miniapp.vercel.app";
+const DEFAULT_SYNC_API_URL = "https://personal-wallet-livid.vercel.app";
 const DEFAULT_SYNC_USER_ID = "owner_default";
 
 function resolveWebSameOriginFallback(): string {
