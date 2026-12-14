@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { evaluateCommitmentsForDate } from "../shared/commitments.utils";
 import { createPlatformAdapter } from "../src/adapters/platform.adapter";
 import {
   LedgerStorageService,
@@ -259,5 +260,130 @@ describe("LedgerStorageService — Kế toán Tất định & Local-First", () =
 
     const balancesAfterRepay = computeWalletBalances(snap.wallets, snap.transactions);
     expect(balancesAfterRepay[personalDebtWallet!.id]).toBe(-3_000_000);
+  });
+
+  it("theo dõi từng khoản Nợ đơn thuần (personal_debt) và Cho mượn (lending) đến khi trả/thu hết", async () => {
+    const adapter = createPlatformAdapter({ forceWebMode: true });
+    const service = new LedgerStorageService(adapter);
+
+    let snap = createDefaultSeedSnapshot("2026-12-07T08:00:00.000Z");
+    const mbBefore = computeWalletBalances(snap.wallets, snap.transactions)["wallet_mb"];
+
+    // 1. Tạo khoản Nợ đơn thuần 5.000.000đ -> trả 1 phần 2.000.000đ -> tất toán 3.000.000đ
+    snap = await service.upsertCommitment(snap, {
+      title: "Vay anh Nam",
+      kind: "personal_debt",
+      amount: 5_000_000,
+      dueDay: 15,
+      sourceAccountId: "wallet_mb",
+    });
+
+    const debtCmt = snap.commitments?.find((c) => c.title === "Vay anh Nam");
+    expect(debtCmt).toBeDefined();
+
+    let evalDebt = evaluateCommitmentsForDate({
+      commitments: snap.commitments ?? [],
+      walletBalances: computeWalletBalances(snap.wallets, snap.transactions),
+    }).find((i) => i.commitment.id === debtCmt!.id)!;
+    expect(evalDebt.amountDue).toBe(5_000_000);
+    expect(evalDebt.paidAmount).toBe(0);
+    expect(evalDebt.isCompletedAllTerms).toBe(false);
+
+    // Trả 1 phần 2.000.000đ
+    snap = (
+      await service.settleCommitment(snap, {
+        commitmentId: debtCmt!.id,
+        customAmount: 2_000_000,
+        occurredOn: "2026-12-14",
+      })
+    ).snapshot;
+
+    evalDebt = evaluateCommitmentsForDate({
+      commitments: snap.commitments ?? [],
+      walletBalances: computeWalletBalances(snap.wallets, snap.transactions),
+    }).find((i) => i.commitment.id === debtCmt!.id)!;
+    expect(evalDebt.amountDue).toBe(3_000_000);
+    expect(evalDebt.paidAmount).toBe(2_000_000);
+    expect(evalDebt.isCompletedAllTerms).toBe(false);
+
+    // Trả hết phần còn lại 3.000.000đ
+    snap = (
+      await service.settleCommitment(snap, {
+        commitmentId: debtCmt!.id,
+        occurredOn: "2026-12-14",
+      })
+    ).snapshot;
+
+    evalDebt = evaluateCommitmentsForDate({
+      commitments: snap.commitments ?? [],
+      walletBalances: computeWalletBalances(snap.wallets, snap.transactions),
+    }).find((i) => i.commitment.id === debtCmt!.id)!;
+    expect(evalDebt.amountDue).toBe(0);
+    expect(evalDebt.paidAmount).toBe(5_000_000);
+    expect(evalDebt.isCompletedAllTerms).toBe(true);
+
+    // 2. Tạo khoản Cho mượn 3.000.000đ (trích từ MB Bank) -> thu 1.000.000đ -> thu hết 2.000.000đ
+    snap = await service.upsertCommitment(snap, {
+      title: "Bạn Hùng mượn",
+      kind: "lending",
+      amount: 3_000_000,
+      dueDay: 20,
+      sourceAccountId: "wallet_mb",
+      disburseFromSource: true,
+    });
+
+    const lendCmt = snap.commitments?.find((c) => c.title === "Bạn Hùng mượn");
+    expect(lendCmt).toBeDefined();
+
+    // MB Bank giảm 5tr (trả nợ anh Nam) + 3tr (cho Hùng mượn) = giảm 8tr
+    let balances = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balances["wallet_mb"]).toBe(mbBefore - 8_000_000);
+
+    let evalLend = evaluateCommitmentsForDate({
+      commitments: snap.commitments ?? [],
+      walletBalances: balances,
+    }).find((i) => i.commitment.id === lendCmt!.id)!;
+    expect(evalLend.amountDue).toBe(3_000_000);
+    expect(evalLend.paidAmount).toBe(0);
+    expect(evalLend.isCompletedAllTerms).toBe(false);
+
+    // Nhận trả 1 phần 1.000.000đ vào MB Bank
+    snap = (
+      await service.settleCommitment(snap, {
+        commitmentId: lendCmt!.id,
+        customAmount: 1_000_000,
+        occurredOn: "2026-12-14",
+      })
+    ).snapshot;
+
+    balances = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balances["wallet_mb"]).toBe(mbBefore - 7_000_000);
+
+    evalLend = evaluateCommitmentsForDate({
+      commitments: snap.commitments ?? [],
+      walletBalances: balances,
+    }).find((i) => i.commitment.id === lendCmt!.id)!;
+    expect(evalLend.amountDue).toBe(2_000_000);
+    expect(evalLend.paidAmount).toBe(1_000_000);
+    expect(evalLend.isCompletedAllTerms).toBe(false);
+
+    // Thu hết phần còn lại 2.000.000đ
+    snap = (
+      await service.settleCommitment(snap, {
+        commitmentId: lendCmt!.id,
+        occurredOn: "2026-12-14",
+      })
+    ).snapshot;
+
+    balances = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balances["wallet_mb"]).toBe(mbBefore - 5_000_000);
+
+    evalLend = evaluateCommitmentsForDate({
+      commitments: snap.commitments ?? [],
+      walletBalances: balances,
+    }).find((i) => i.commitment.id === lendCmt!.id)!;
+    expect(evalLend.amountDue).toBe(0);
+    expect(evalLend.paidAmount).toBe(3_000_000);
+    expect(evalLend.isCompletedAllTerms).toBe(true);
   });
 });

@@ -118,6 +118,7 @@ export interface LedgerContextValue {
     targetAccountId?: string;
     autoCreateDebtWallet?: boolean;
     initialDebtAmount?: number;
+    disburseFromSource?: boolean;
     categoryId?: string;
     totalTerms?: number;
     paidTerms?: number;
@@ -422,6 +423,7 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       targetAccountId?: string;
       autoCreateDebtWallet?: boolean;
       initialDebtAmount?: number;
+      disburseFromSource?: boolean;
       categoryId?: string;
       totalTerms?: number;
       paidTerms?: number;

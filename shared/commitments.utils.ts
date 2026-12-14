@@ -101,7 +101,11 @@ export function evaluateCommitmentsForDate(options: {
     let amountDue = Math.max(0, Math.round(c.amount || 0));
     let remainingTerms: number | undefined;
     let remainingPrincipal: number | undefined;
+    let totalAmount: number | undefined;
+    let paidAmount: number | undefined;
     let isCompletedAllTerms = false;
+    let isPaidForMonth = c.lastPaidMonth === monthKey;
+    let urgency: CommitmentDueItem["urgency"];
 
     if (c.kind === "installment") {
       const totalTerms = Math.max(0, Math.round(c.totalTerms ?? 0));
@@ -114,24 +118,58 @@ export function evaluateCommitmentsForDate(options: {
           amountDue = 0;
         }
       }
+      isPaidForMonth = isCompletedAllTerms || c.lastPaidMonth === monthKey;
+      urgency = isPaidForMonth
+        ? "paid"
+        : daysUntilDue < 0
+          ? "overdue"
+          : daysUntilDue <= leadDays
+            ? "due_soon"
+            : "upcoming";
+    } else if (c.kind === "personal_debt") {
+      totalAmount = Math.max(0, Math.round(c.amount || 0));
+      const targetBal = c.targetAccountId
+        ? (walletBalances[c.targetAccountId] ?? -totalAmount)
+        : -totalAmount;
+      const remaining = targetBal < 0 ? Math.abs(Math.round(targetBal)) : 0;
+      amountDue = remaining;
+      remainingPrincipal = remaining;
+      paidAmount = Math.max(0, totalAmount - remaining);
+      isCompletedAllTerms = remaining <= 0;
+      isPaidForMonth = isCompletedAllTerms;
+      urgency = isCompletedAllTerms ? "paid" : "upcoming";
+    } else if (c.kind === "lending") {
+      totalAmount = Math.max(0, Math.round(c.amount || 0));
+      const targetBal = c.targetAccountId
+        ? (walletBalances[c.targetAccountId] ?? totalAmount)
+        : totalAmount;
+      const remaining = targetBal > 0 ? Math.round(targetBal) : 0;
+      amountDue = remaining;
+      remainingPrincipal = remaining;
+      paidAmount = Math.max(0, totalAmount - remaining);
+      isCompletedAllTerms = remaining <= 0;
+      isPaidForMonth = isCompletedAllTerms;
+      urgency = isCompletedAllTerms ? "paid" : "upcoming";
     } else if (c.kind === "revolving_credit") {
       const targetBal = c.targetAccountId ? (walletBalances[c.targetAccountId] ?? 0) : 0;
       amountDue = targetBal < 0 ? Math.abs(Math.round(targetBal)) : 0;
-    }
-
-    const isPaidForMonth = isCompletedAllTerms || c.lastPaidMonth === monthKey;
-
-    let urgency: CommitmentDueItem["urgency"];
-    if (isPaidForMonth) {
-      urgency = "paid";
-    } else if (c.kind === "revolving_credit" && amountDue <= 0) {
-      urgency = "no_balance";
-    } else if (daysUntilDue < 0) {
-      urgency = "overdue";
-    } else if (daysUntilDue <= leadDays) {
-      urgency = "due_soon";
+      urgency = isPaidForMonth
+        ? "paid"
+        : amountDue <= 0
+          ? "no_balance"
+          : daysUntilDue < 0
+            ? "overdue"
+            : daysUntilDue <= leadDays
+              ? "due_soon"
+              : "upcoming";
     } else {
-      urgency = "upcoming";
+      urgency = isPaidForMonth
+        ? "paid"
+        : daysUntilDue < 0
+          ? "overdue"
+          : daysUntilDue <= leadDays
+            ? "due_soon"
+            : "upcoming";
     }
 
     items.push({
@@ -139,6 +177,8 @@ export function evaluateCommitmentsForDate(options: {
       amountDue,
       remainingTerms,
       remainingPrincipal,
+      totalAmount,
+      paidAmount,
       effectiveDueDay: clampedDueDay,
       daysUntilDue,
       isPaidForMonth,

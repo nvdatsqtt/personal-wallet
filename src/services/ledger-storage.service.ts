@@ -1141,6 +1141,7 @@ export class LedgerStorageService {
       targetAccountId?: string;
       autoCreateDebtWallet?: boolean;
       initialDebtAmount?: number;
+      disburseFromSource?: boolean;
       categoryId?: string;
       totalTerms?: number;
       paidTerms?: number;
@@ -1181,6 +1182,7 @@ export class LedgerStorageService {
     const now = new Date().toISOString();
 
     let nextWallets = snapshot.wallets;
+    let nextTransactions = snapshot.transactions;
     let resolvedTargetAccountId =
       input.kind === "fixed_expense" ? undefined : input.targetAccountId;
 
@@ -1209,13 +1211,66 @@ export class LedgerStorageService {
       };
       nextWallets = [...snapshot.wallets, debtWallet];
       resolvedTargetAccountId = newWalletId;
+    } else if (!existing && input.kind === "personal_debt") {
+      // Nợ đơn thuần: luôn tạo ví nợ riêng mang dư nợ âm để theo dõi và trừ giảm khi trả nợ
+      const newWalletId = generateId("wallet");
+      const debtWallet: WalletAccount = {
+        id: newWalletId,
+        name: `Nợ: ${title}`.slice(0, 48),
+        kind: "credit",
+        initialBalance: -amount,
+        icon: "credit-card",
+        color: "#DC2626",
+        isDefault: false,
+        excludeFromTotal: false,
+        isArchived: false,
+        updatedAt: now,
+      };
+      nextWallets = [...snapshot.wallets, debtWallet];
+      resolvedTargetAccountId = newWalletId;
+    } else if (!existing && input.kind === "lending") {
+      // Cho mượn: tạo ví theo dõi khoản phải thu (ngoài tổng tài sản có sẵn);
+      // nếu chọn trích tiền ngay từ ví nguồn thì ghi nhận giao dịch chuyển ví để trừ ví nguồn
+      const newWalletId = generateId("wallet");
+      const lendingWallet: WalletAccount = {
+        id: newWalletId,
+        name: `Cho mượn: ${title}`.slice(0, 48),
+        kind: "bank_ewallet",
+        initialBalance: input.disburseFromSource ? 0 : amount,
+        icon: "banknote",
+        color: "#0284C7",
+        isDefault: false,
+        excludeFromTotal: true,
+        isArchived: false,
+        updatedAt: now,
+      };
+      nextWallets = [...snapshot.wallets, lendingWallet];
+      resolvedTargetAccountId = newWalletId;
+
+      if (input.disburseFromSource) {
+        const disburseTx: LedgerTransaction = {
+          id: generateId("tx"),
+          type: "transfer",
+          amount,
+          accountId: input.sourceAccountId,
+          toAccountId: newWalletId,
+          note: `Cho mượn: ${title}`.slice(0, MAX_NOTE_LENGTH),
+          occurredOn: toLocalDateKey(),
+          createdAt: now,
+          updatedAt: now,
+        };
+        nextTransactions = [disburseTx, ...snapshot.transactions];
+      }
     }
 
     if (
-      (input.kind === "installment" || input.kind === "revolving_credit") &&
+      (input.kind === "installment" ||
+        input.kind === "personal_debt" ||
+        input.kind === "lending" ||
+        input.kind === "revolving_credit") &&
       (!resolvedTargetAccountId || resolvedTargetAccountId === input.sourceAccountId)
     ) {
-      throw new Error("Ví nợ / trả sau nhận tiền phải khác ví nguồn thanh toán.");
+      throw new Error("Ví nợ / trả sau / cho mượn phải khác ví nguồn thanh toán.");
     }
 
     const record: RecurringCommitment = {
@@ -1245,6 +1300,7 @@ export class LedgerStorageService {
     const next = {
       ...snapshot,
       wallets: nextWallets,
+      transactions: nextTransactions,
       commitments: nextCommitments,
     };
     await this.saveSnapshot(next);
@@ -1314,6 +1370,7 @@ export class LedgerStorageService {
     let txType: TransactionType = "expense";
     let txAmount = Math.round(options.customAmount ?? commitment.amount);
     let txNote = `${commitment.title} (${monthKey})`;
+    let fromAccountId = commitment.sourceAccountId;
     let toAccountId: string | undefined;
     let categoryId: string | undefined = commitment.categoryId;
     let nextPaidTerms = commitment.paidTerms;
@@ -1331,6 +1388,44 @@ export class LedgerStorageService {
         commitment.totalTerms && commitment.totalTerms > 0
           ? `${commitment.title} (Kỳ ${updatedPaid}/${commitment.totalTerms})`
           : `${commitment.title} (${monthKey})`;
+    } else if (commitment.kind === "personal_debt") {
+      if (!commitment.targetAccountId || commitment.targetAccountId === commitment.sourceAccountId) {
+        throw new Error("Khoản nợ thiếu ví theo dõi dư nợ hợp lệ.");
+      }
+      const balances = computeWalletBalances(snapshot.wallets, snapshot.transactions);
+      const targetBal = balances[commitment.targetAccountId] ?? 0;
+      const autoDue = targetBal < 0 ? Math.abs(targetBal) : 0;
+      txAmount = Math.round(options.customAmount ?? autoDue);
+      if (txAmount <= 0) {
+        throw new Error("Khoản nợ này đã được trả hết.");
+      }
+      txType = "transfer";
+      fromAccountId = commitment.sourceAccountId;
+      toAccountId = commitment.targetAccountId;
+      categoryId = undefined;
+      txNote =
+        txAmount >= autoDue
+          ? `Tất toán nợ: ${commitment.title}`
+          : `Trả nợ: ${commitment.title}`;
+    } else if (commitment.kind === "lending") {
+      if (!commitment.targetAccountId || commitment.targetAccountId === commitment.sourceAccountId) {
+        throw new Error("Khoản cho mượn thiếu ví theo dõi hợp lệ.");
+      }
+      const balances = computeWalletBalances(snapshot.wallets, snapshot.transactions);
+      const targetBal = balances[commitment.targetAccountId] ?? 0;
+      const autoDue = targetBal > 0 ? targetBal : 0;
+      txAmount = Math.round(options.customAmount ?? autoDue);
+      if (txAmount <= 0) {
+        throw new Error("Khoản cho mượn này đã được thu hồi đủ.");
+      }
+      txType = "transfer";
+      fromAccountId = commitment.targetAccountId;
+      toAccountId = commitment.sourceAccountId;
+      categoryId = undefined;
+      txNote =
+        txAmount >= autoDue
+          ? `Thu hồi hết nợ: ${commitment.title}`
+          : `Nhận trả nợ: ${commitment.title}`;
     } else if (commitment.kind === "revolving_credit") {
       if (!commitment.targetAccountId || commitment.targetAccountId === commitment.sourceAccountId) {
         throw new Error("Khoản trả sau thiếu ví tín dụng/PayLater hợp lệ.");
@@ -1361,7 +1456,7 @@ export class LedgerStorageService {
       id: generateId("tx"),
       type: txType,
       amount: txAmount,
-      accountId: commitment.sourceAccountId,
+      accountId: fromAccountId,
       toAccountId,
       categoryId,
       note: txNote.slice(0, MAX_NOTE_LENGTH),

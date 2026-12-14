@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "personal-wallet"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 description = "Ứng dụng Sổ Thu Chi cá nhân độc lập cho Android dùng Tauri v2 và Rust SQLite"
 

@@ -73,7 +73,12 @@ export interface MonthlyBudget {
 }
 
 /** Phân loại khoản cam kết tài chính định kỳ hàng tháng */
-export type CommitmentKind = "installment" | "revolving_credit" | "fixed_expense";
+export type CommitmentKind =
+  | "installment"
+  | "personal_debt"
+  | "lending"
+  | "revolving_credit"
+  | "fixed_expense";
 
 /** Khoản cam kết định kỳ: Trả góp có kỳ hạn, Trả sau biến động (PayLater) hoặc Chi phí cố định hàng tháng */
 export interface RecurringCommitment {
@@ -110,8 +115,12 @@ export interface CommitmentDueItem {
   amountDue: number;
   /** Số kỳ còn lại đối với khoản trả góp có tổng kỳ hạn */
   remainingTerms?: number;
-  /** Tổng dư nợ gốc ước tính còn lại của khoản trả góp */
+  /** Tổng dư nợ gốc ước tính còn lại của khoản trả góp / nợ / cho mượn */
   remainingPrincipal?: number;
+  /** Tổng giá trị ban đầu của khoản nợ đơn thuần hoặc khoản cho mượn */
+  totalAmount?: number;
+  /** Số tiền đã trả (với nợ) hoặc đã thu hồi (với cho mượn) */
+  paidAmount?: number;
   /** Ngày đến hạn hiệu lực trong tháng hiện tại (đã kẹp theo số ngày của tháng) */
   effectiveDueDay: number;
   /** Số ngày còn lại tới ngày đến hạn trong tháng hiện tại (< 0 nghĩa là đã quá hạn) */
