@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { CategoryItem } from "../../shared/ledger.types";
+import { defaultPlatformAdapter } from "../adapters/platform.adapter";
 import { CategoryIcon } from "../components/common/CategoryIcon";
 import { AppUpdaterCard } from "../components/settings/AppUpdaterCard";
 import { NotificationRulesPanel } from "../components/settings/NotificationRulesPanel";
@@ -106,7 +107,10 @@ export const SettingsPage: React.FC = () => {
   const handleLoadIngestLogs = async () => {
     setLoadingLogs(true);
     try {
-      const client = new CloudSyncClient({ baseUrl: apiUrl || cloudSettings.syncApiUrl });
+      const client = new CloudSyncClient({
+        baseUrl: apiUrl || cloudSettings.syncApiUrl,
+        adapter: defaultPlatformAdapter,
+      });
       const res = await client.fetchIngestLogs({
         syncPasskey: syncPasskey || cloudSettings.syncPasskey,
         zaloUserId: syncUserId || cloudSettings.syncUserId || user?.id,

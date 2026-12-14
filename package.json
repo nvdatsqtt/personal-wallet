@@ -1,6 +1,6 @@
 {
   "name": "personal-wallet",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Ứng dụng Sổ Thu Chi cá nhân độc lập cho Android dùng Tauri v2 + Rust SQLite, đồng bộ chung Supabase",
   "type": "module",
   "scripts": {
