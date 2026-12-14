@@ -264,9 +264,9 @@ export function createPlatformAdapter(options?: {
       (a.name || "").toLowerCase().endsWith(".apk")
     );
     return {
-      currentVersion: "0.1.2",
+      currentVersion: "0.1.3",
       latestVersion: latest,
-      hasUpdate: Boolean(latest && latest !== "0.1.2"),
+      hasUpdate: Boolean(latest && latest !== "0.1.3"),
       releaseUrl: data.html_url || "https://github.com/nvdatsqtt/personal-wallet/releases",
       apkDownloadUrl: apk?.browser_download_url || null,
       apkSizeBytes: apk?.size || null,

@@ -142,9 +142,68 @@ describe("Zalo Expense Mini App — Integration Flow 4 Màn hình", () => {
     const adjustInput = await screen.findByLabelText("Số dư thực tế hiện có (VND)");
     await user.clear(adjustInput);
     await user.type(adjustInput, "10000000");
-    await user.click(screen.getByRole("button", { name: /Cập nhật số dư/i }));
+    await user.click(screen.getByRole("button", { name: /Cập nhật số dư & lưu ví/i }));
 
     expect(await screen.findByText("10.000.000 ₫")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("hỗ trợ CRUD Ví (sửa tên, xóa ví) và bấm vào thẻ ví để xem chi tiết giao dịch", async () => {
+    const user = userEvent.setup();
+    renderExpenseApp("/wallets");
+
+    expect(await screen.findByText("Tài sản ròng cá nhân")).toBeInTheDocument();
+
+    // Xem chi tiết lịch sử giao dịch của ví MB Bank
+    await user.click(screen.getByRole("button", { name: /Xem chi tiết giao dịch ví MB Bank/i }));
+    expect(await screen.findByRole("dialog", { name: /Chi tiết ví: MB Bank/i })).toBeInTheDocument();
+    expect(screen.getByText("Lương tháng")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Đóng chi tiết giao dịch/i }));
+
+    // Thêm ví mới rồi sửa tên và xóa
+    await user.click(screen.getByRole("button", { name: /Thêm ví/i }));
+    await user.type(screen.getByLabelText("Tên ví mới"), "TPBank");
+    await user.click(screen.getByRole("button", { name: /Lưu ví mới/i }));
+    expect(await screen.findByText("TPBank")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Điều chỉnh số dư: TPBank/i }));
+    const nameInput = await screen.findByLabelText("Tên ví");
+    await user.clear(nameInput);
+    await user.type(nameInput, "TPBank Live");
+    await user.click(screen.getByRole("button", { name: /Cập nhật số dư & lưu ví/i }));
+    expect(await screen.findByText("TPBank Live")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Điều chỉnh số dư: TPBank Live/i }));
+    await user.click(screen.getByRole("button", { name: /Xóa ví TPBank Live/i }));
+    await user.click(screen.getByRole("button", { name: /Xác nhận xóa/i }));
+    expect(screen.queryByText("TPBank Live")).not.toBeInTheDocument();
+  });
+
+  it("hỗ trợ CRUD Danh mục trên trang Cài đặt và xem chi tiết danh mục trên Phân tích", async () => {
+    const user = userEvent.setup();
+    renderExpenseApp("/settings");
+
+    await user.type(await screen.findByLabelText("Tên danh mục mới"), "Du lịch");
+    await user.click(screen.getByRole("button", { name: /Thêm danh mục/i }));
+    expect(await screen.findByRole("button", { name: /Chỉnh sửa danh mục: Du lịch/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Chỉnh sửa danh mục: Du lịch/i }));
+    const catNameInput = await screen.findByLabelText("Tên danh mục");
+    await user.clear(catNameInput);
+    await user.type(catNameInput, "Du lịch Hè");
+    await user.click(screen.getByRole("button", { name: /Lưu danh mục/i }));
+    expect(await screen.findByRole("button", { name: /Chỉnh sửa danh mục: Du lịch Hè/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Chỉnh sửa danh mục: Du lịch Hè/i }));
+    await user.click(screen.getByRole("button", { name: /Xóa danh mục Du lịch Hè/i }));
+    await user.click(screen.getByRole("button", { name: /Xác nhận xóa/i }));
+    expect(screen.queryByRole("button", { name: /Chỉnh sửa danh mục: Du lịch Hè/i })).not.toBeInTheDocument();
+
+    // Chuyển sang Phân tích và click vào danh mục chi tiêu để xem chi tiết
+    await user.click(screen.getByRole("link", { name: /Phân tích/i }));
+    const foodCatBtn = await screen.findByRole("button", { name: /Xem chi tiết danh mục Ăn uống/i });
+    await user.click(foodCatBtn);
+    expect(await screen.findByRole("dialog", { name: "Ăn uống" })).toBeInTheDocument();
+    expect(screen.getByText("Ăn tối")).toBeInTheDocument();
   });
 });

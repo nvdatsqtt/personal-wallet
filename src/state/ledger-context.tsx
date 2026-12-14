@@ -83,12 +83,21 @@ export interface LedgerContextValue {
     isDefault: boolean;
     excludeFromTotal: boolean;
   }) => Promise<void>;
+  deleteWallet: (walletId: string) => Promise<void>;
   addCategory: (input: {
     name: string;
     type: "expense" | "income";
     icon: string;
     color: string;
   }) => Promise<void>;
+  saveCategory: (input: {
+    id?: string;
+    name: string;
+    type: "expense" | "income";
+    icon: string;
+    color: string;
+  }) => Promise<void>;
+  deleteCategory: (categoryId: string) => Promise<void>;
   toggleArchiveCategory: (categoryId: string) => Promise<void>;
   updateMonthlyBudget: (monthKey: string, amount: number) => Promise<void>;
   saveCommitment: (input: {
@@ -313,6 +322,30 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
     [showToast, snapshot, storage]
   );
 
+  const deleteWallet = useCallback(
+    async (walletId: string) => {
+      const next = await storage.softDeleteWallet(snapshot, walletId);
+      setSnapshot(next);
+      showToast("Đã xóa ví.");
+    },
+    [showToast, snapshot, storage]
+  );
+
+  const saveCategory = useCallback(
+    async (input: {
+      id?: string;
+      name: string;
+      type: "expense" | "income";
+      icon: string;
+      color: string;
+    }) => {
+      const next = await storage.upsertCategory(snapshot, input);
+      setSnapshot(next);
+      showToast(input.id ? "Đã cập nhật danh mục." : "Đã thêm danh mục mới.");
+    },
+    [showToast, snapshot, storage]
+  );
+
   const addCategory = useCallback(
     async (input: {
       name: string;
@@ -320,9 +353,16 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       icon: string;
       color: string;
     }) => {
-      const next = await storage.addCategory(snapshot, input);
+      await saveCategory(input);
+    },
+    [saveCategory]
+  );
+
+  const deleteCategory = useCallback(
+    async (categoryId: string) => {
+      const next = await storage.softDeleteCategory(snapshot, categoryId);
       setSnapshot(next);
-      showToast("Đã thêm danh mục mới.");
+      showToast("Đã xóa danh mục.");
     },
     [showToast, snapshot, storage]
   );
@@ -569,7 +609,10 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       saveTransaction,
       deleteTransaction,
       saveWallet,
+      deleteWallet,
       addCategory,
+      saveCategory,
+      deleteCategory,
       toggleArchiveCategory,
       updateMonthlyBudget,
       saveCommitment,
@@ -605,7 +648,10 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       saveTransaction,
       deleteTransaction,
       saveWallet,
+      deleteWallet,
       addCategory,
+      saveCategory,
+      deleteCategory,
       toggleArchiveCategory,
       updateMonthlyBudget,
       saveCommitment,

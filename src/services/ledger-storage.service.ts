@@ -494,6 +494,97 @@ export function computeCategoryBreakdown(options: {
 }
 
 /**
+ * Lọc danh sách giao dịch chi tiết khớp với 1 mục trên biểu đồ Phân tích (hoặc "__all__" cho toàn bộ kỳ).
+ */
+export function filterTransactionsForCategoryBreakdown(options: {
+  transactions: LedgerTransaction[];
+  wallets?: WalletAccount[];
+  type: "expense" | "income";
+  period: AnalyticsPeriod;
+  monthKey: string;
+  categoryId: string;
+  customStart?: string;
+  customEnd?: string;
+  referenceDate?: Date;
+}): LedgerTransaction[] {
+  const {
+    transactions,
+    wallets = [],
+    type,
+    period,
+    monthKey,
+    categoryId,
+    customStart,
+    customEnd,
+    referenceDate = new Date(),
+  } = options;
+
+  const yearPrefix = monthKey.slice(0, 4);
+  const weekStartDate = new Date(referenceDate);
+  weekStartDate.setDate(weekStartDate.getDate() - 6);
+  const weekStartKey = toLocalDateKey(weekStartDate);
+  const weekEndKey = toLocalDateKey(referenceDate);
+  const walletMap = new Map(wallets.map((w) => [w.id, w]));
+
+  return transactions
+    .filter((tx) => {
+      if (tx.deletedAt) return false;
+
+      const isDebtRepay =
+        type === "expense" &&
+        wallets.length > 0 &&
+        isDebtRepaymentTransfer(tx, walletMap);
+      if (tx.type !== type && !isDebtRepay) return false;
+
+      let inRange = false;
+      if (period === "month") {
+        inRange = tx.occurredOn.startsWith(monthKey);
+      } else if (period === "year") {
+        inRange = tx.occurredOn.startsWith(yearPrefix);
+      } else if (period === "week") {
+        inRange = tx.occurredOn >= weekStartKey && tx.occurredOn <= weekEndKey;
+      } else if (period === "custom") {
+        const startOk = !customStart || tx.occurredOn >= customStart;
+        const endOk = !customEnd || tx.occurredOn <= customEnd;
+        inRange = startOk && endOk;
+      }
+      if (!inRange) return false;
+
+      if (categoryId === "__all__") return true;
+      const key = isDebtRepay ? "debt_repayment" : tx.categoryId || "uncategorized";
+      return key === categoryId;
+    })
+    .sort((a, b) => {
+      if (a.occurredOn !== b.occurredOn) {
+        return b.occurredOn.localeCompare(a.occurredOn);
+      }
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+}
+
+/**
+ * Lọc toàn bộ giao dịch chưa xóa liên quan trực tiếp đến một ví (chi, thu, chuyển đi, chuyển đến).
+ */
+export function filterTransactionsForWallet(
+  transactions: LedgerTransaction[],
+  walletId: string
+): LedgerTransaction[] {
+  return transactions
+    .filter(
+      (tx) =>
+        !tx.deletedAt &&
+        (tx.accountId === walletId ||
+          (tx.type === "transfer" && tx.toAccountId === walletId))
+    )
+    .sort((a, b) => {
+      if (a.occurredOn !== b.occurredOn) {
+        return b.occurredOn.localeCompare(a.occurredOn);
+      }
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+}
+
+/**
  * Tính trạng thái Ngân sách tháng và mức chi an toàn mỗi ngày còn lại (tính gồm Chi tiêu + Trả nợ).
  */
 export function computeBudgetStatus(
@@ -754,28 +845,106 @@ export class LedgerStorageService {
   }
 
   /**
-   * Thêm danh mục Thu hoặc Chi mới tùy chỉnh.
+   * Xóa mềm ví / tài khoản (giữ lại ít nhất 1 ví hoạt động và tự chuyển cờ mặc định nếu cần).
    */
-  async addCategory(
+  async softDeleteWallet(
     snapshot: LedgerSnapshot,
-    input: { name: string; type: "expense" | "income"; icon: string; color: string }
+    walletId: string
+  ): Promise<LedgerSnapshot> {
+    const activeWallets = snapshot.wallets.filter((w) => !w.deletedAt && !w.isArchived);
+    if (activeWallets.length <= 1 && activeWallets.some((w) => w.id === walletId)) {
+      throw new Error("Cần giữ lại ít nhất 1 ví đang hoạt động.");
+    }
+
+    const now = new Date().toISOString();
+    const target = snapshot.wallets.find((w) => w.id === walletId);
+    let nextWallets = snapshot.wallets.map((w) =>
+      w.id === walletId
+        ? { ...w, isDefault: false, deletedAt: now, updatedAt: now }
+        : w
+    );
+
+    if (target?.isDefault) {
+      const replacement = nextWallets.find((w) => !w.deletedAt && !w.isArchived);
+      if (replacement) {
+        nextWallets = nextWallets.map((w) =>
+          w.id === replacement.id
+            ? { ...w, isDefault: true, updatedAt: now }
+            : w
+        );
+      }
+    }
+
+    const next = { ...snapshot, wallets: nextWallets };
+    await this.saveSnapshot(next);
+    return next;
+  }
+
+  /**
+   * Thêm mới hoặc cập nhật thông tin danh mục Thu / Chi.
+   */
+  async upsertCategory(
+    snapshot: LedgerSnapshot,
+    input: {
+      id?: string;
+      name: string;
+      type: "expense" | "income";
+      icon: string;
+      color: string;
+    }
   ): Promise<LedgerSnapshot> {
     const name = input.name.trim();
     if (!name) {
       throw new Error("Tên danh mục không được để trống.");
     }
     const now = new Date().toISOString();
+    const existing = input.id
+      ? snapshot.categories.find((c) => c.id === input.id)
+      : undefined;
+
     const record: CategoryItem = {
-      id: generateId("cat"),
+      id: existing?.id ?? generateId("cat"),
       name: name.slice(0, 40),
       type: input.type,
       icon: input.icon || "tag",
       color: input.color || "#059669",
-      isSystem: false,
-      isArchived: false,
+      isSystem: existing?.isSystem ?? false,
+      isArchived: existing?.isArchived ?? false,
       updatedAt: now,
+      deletedAt: undefined,
     };
-    const next = { ...snapshot, categories: [...snapshot.categories, record] };
+
+    const nextCategories = existing
+      ? snapshot.categories.map((c) => (c.id === record.id ? record : c))
+      : [...snapshot.categories, record];
+
+    const next = { ...snapshot, categories: nextCategories };
+    await this.saveSnapshot(next);
+    return next;
+  }
+
+  /**
+   * Thêm danh mục Thu hoặc Chi mới tùy chỉnh.
+   */
+  async addCategory(
+    snapshot: LedgerSnapshot,
+    input: { name: string; type: "expense" | "income"; icon: string; color: string }
+  ): Promise<LedgerSnapshot> {
+    return this.upsertCategory(snapshot, input);
+  }
+
+  /**
+   * Xóa mềm danh mục Thu / Chi để đồng bộ xóa lên Supabase.
+   */
+  async softDeleteCategory(
+    snapshot: LedgerSnapshot,
+    categoryId: string
+  ): Promise<LedgerSnapshot> {
+    const now = new Date().toISOString();
+    const nextCategories = snapshot.categories.map((c) =>
+      c.id === categoryId ? { ...c, deletedAt: now, updatedAt: now } : c
+    );
+    const next = { ...snapshot, categories: nextCategories };
     await this.saveSnapshot(next);
     return next;
   }

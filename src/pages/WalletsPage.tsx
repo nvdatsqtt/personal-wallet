@@ -17,8 +17,32 @@ import type {
   WalletKind,
 } from "../../shared/ledger.types";
 import { CategoryIcon } from "../components/common/CategoryIcon";
+import { TransactionDrilldownModal } from "../components/transactions/TransactionDrilldownModal";
+import { filterTransactionsForWallet } from "../services/ledger-storage.service";
 import { useLedger } from "../state/ledger-context";
 import { formatVnd } from "../utils/currency";
+
+const WALLET_ICON_OPTIONS = [
+  "landmark",
+  "banknote",
+  "wallet",
+  "credit-card",
+  "piggy-bank",
+  "shield",
+  "gift",
+  "briefcase",
+];
+
+const WALLET_COLOR_OPTIONS = [
+  "#059669",
+  "#0284C7",
+  "#7C3AED",
+  "#DB2777",
+  "#EA580C",
+  "#DC2626",
+  "#0D9488",
+  "#475569",
+];
 
 const WALLET_GROUPS: Array<{ kind: WalletKind; title: string }> = [
   { kind: "cash", title: "Tiền mặt" },
@@ -44,7 +68,9 @@ export const WalletsPage: React.FC = () => {
     walletBalances,
     netWorth,
     commitmentDueItems,
+    openComposer,
     saveWallet,
+    deleteWallet,
     saveCommitment,
     deleteCommitment,
     payCommitment,
@@ -60,10 +86,20 @@ export const WalletsPage: React.FC = () => {
   const [excludeFromTotal, setExcludeFromTotal] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Trạng thái hộp thoại điều chỉnh số dư thực tế của ví (cập nhật qua initialBalance, không tính vào thu/chi)
-  const [adjustingWallet, setAdjustingWallet] = useState<WalletAccount | null>(null);
+  // Trạng thái hộp thoại chỉnh sửa / xóa / điều chỉnh số dư ví
+  const [editingWallet, setEditingWallet] = useState<WalletAccount | null>(null);
+  const [editWalletName, setEditWalletName] = useState("");
+  const [editWalletKind, setEditWalletKind] = useState<WalletKind>("bank_ewallet");
+  const [editWalletIcon, setEditWalletIcon] = useState("landmark");
+  const [editWalletColor, setEditWalletColor] = useState("#059669");
+  const [editWalletDefault, setEditWalletDefault] = useState(false);
+  const [editWalletExclude, setEditWalletExclude] = useState(false);
   const [adjustBalanceInput, setAdjustBalanceInput] = useState("");
   const [adjustError, setAdjustError] = useState<string | null>(null);
+  const [confirmDeleteWallet, setConfirmDeleteWallet] = useState(false);
+
+  // Trạng thái hộp thoại xem chi tiết giao dịch của một ví
+  const [drilldownWallet, setDrilldownWallet] = useState<WalletAccount | null>(null);
 
   // Trạng thái biểu mẫu thêm / sửa khoản cam kết định kỳ
   const [showCommitmentForm, setShowCommitmentForm] = useState(false);
@@ -226,16 +262,23 @@ export const WalletsPage: React.FC = () => {
     }
   };
 
-  const openAdjustWalletBalance = (wallet: WalletAccount) => {
+  const openEditWalletModal = (wallet: WalletAccount) => {
     const current = walletBalances[wallet.id] ?? wallet.initialBalance;
-    setAdjustingWallet(wallet);
+    setEditingWallet(wallet);
+    setEditWalletName(wallet.name);
+    setEditWalletKind(wallet.kind);
+    setEditWalletIcon(wallet.icon || "landmark");
+    setEditWalletColor(wallet.color || "#059669");
+    setEditWalletDefault(wallet.isDefault);
+    setEditWalletExclude(wallet.excludeFromTotal);
     setAdjustBalanceInput(String(Math.round(current)));
     setAdjustError(null);
+    setConfirmDeleteWallet(false);
   };
 
-  const handleAdjustWalletBalance = async (event: React.FormEvent) => {
+  const handleSaveEditedWallet = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!adjustingWallet) return;
+    if (!editingWallet) return;
     setAdjustError(null);
 
     const trimmed = adjustBalanceInput.trim().replace(/[^\d-]/g, "");
@@ -251,28 +294,80 @@ export const WalletsPage: React.FC = () => {
     }
 
     const currentBalance =
-      walletBalances[adjustingWallet.id] ?? adjustingWallet.initialBalance;
+      walletBalances[editingWallet.id] ?? editingWallet.initialBalance;
     const delta = Math.round(targetBalance - currentBalance);
-    const nextInitialBalance = Math.round(adjustingWallet.initialBalance + delta);
+    const nextInitialBalance = Math.round(editingWallet.initialBalance + delta);
 
     try {
       await saveWallet({
-        id: adjustingWallet.id,
-        name: adjustingWallet.name,
-        kind: adjustingWallet.kind,
+        id: editingWallet.id,
+        name: editWalletName,
+        kind: editWalletKind,
         initialBalance: nextInitialBalance,
-        icon: adjustingWallet.icon,
-        color: adjustingWallet.color,
-        isDefault: adjustingWallet.isDefault,
-        excludeFromTotal: adjustingWallet.excludeFromTotal,
+        icon: editWalletIcon,
+        color: editWalletColor,
+        isDefault: editWalletDefault,
+        excludeFromTotal: editWalletExclude,
       });
-      setAdjustingWallet(null);
+      setEditingWallet(null);
     } catch (err) {
       setAdjustError(
-        err instanceof Error ? err.message : "Không thể điều chỉnh số dư ví."
+        err instanceof Error ? err.message : "Không thể cập nhật ví."
       );
     }
   };
+
+  const handleDeleteEditedWallet = async () => {
+    if (!editingWallet) return;
+    if (!confirmDeleteWallet) {
+      setConfirmDeleteWallet(true);
+      return;
+    }
+    try {
+      await deleteWallet(editingWallet.id);
+      setEditingWallet(null);
+    } catch (err) {
+      setAdjustError(
+        err instanceof Error ? err.message : "Không thể xóa ví."
+      );
+    }
+  };
+
+  const drilldownTransactions = useMemo(
+    () =>
+      drilldownWallet
+        ? filterTransactionsForWallet(snapshot.transactions, drilldownWallet.id)
+        : [],
+    [drilldownWallet, snapshot.transactions]
+  );
+
+  const drilldownSummaryCards = useMemo(() => {
+    if (!drilldownWallet) return [];
+    let totalIn = 0;
+    let totalOut = 0;
+    for (const tx of drilldownTransactions) {
+      const amt = Math.round(tx.amount);
+      const fee = Math.round(tx.fee || 0);
+      if (tx.type === "income") {
+        totalIn += amt;
+      } else if (tx.type === "expense") {
+        totalOut += amt;
+      } else if (tx.type === "transfer") {
+        if (tx.toAccountId === drilldownWallet.id) totalIn += amt;
+        if (tx.accountId === drilldownWallet.id) totalOut += amt + fee;
+      }
+    }
+    const current = walletBalances[drilldownWallet.id] ?? drilldownWallet.initialBalance;
+    return [
+      { label: "Tổng vào", value: `+${formatVnd(totalIn)}`, tone: "positive" as const },
+      { label: "Tổng ra", value: `-${formatVnd(totalOut)}`, tone: "negative" as const },
+      {
+        label: "Số dư hiện tại",
+        value: formatVnd(current),
+        tone: current < 0 ? ("negative" as const) : ("neutral" as const),
+      },
+    ];
+  }, [drilldownTransactions, drilldownWallet, walletBalances]);
 
   const handleTogglePinDefault = async (wallet: WalletAccount) => {
     await saveWallet({
@@ -776,7 +871,12 @@ export const WalletsPage: React.FC = () => {
                     key={wallet.id}
                     className="rounded-2xl bg-white border border-slate-200/80 p-3.5 flex items-center justify-between gap-2"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setDrilldownWallet(wallet)}
+                      aria-label={`Xem chi tiết giao dịch ví ${wallet.name}`}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                    >
                       <span
                         className="w-10 h-10 rounded-2xl flex items-center justify-center text-white shrink-0"
                         style={{ backgroundColor: wallet.color }}
@@ -809,14 +909,14 @@ export const WalletsPage: React.FC = () => {
                             : formatVnd(balance)}
                         </p>
                       </div>
-                    </div>
+                    </button>
 
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openAdjustWalletBalance(wallet)}
+                        onClick={() => openEditWalletModal(wallet)}
                         aria-label={`Điều chỉnh số dư: ${wallet.name}`}
-                        title="Điều chỉnh thủ công số dư thực tế (không tính vào thu/chi)"
+                        title="Sửa ví & điều chỉnh số dư thực tế"
                         className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:bg-emerald-50 hover:text-[#059669] cursor-pointer"
                       >
                         <Pencil className="w-4 h-4" />
@@ -858,77 +958,202 @@ export const WalletsPage: React.FC = () => {
         );
       })}
 
-      {/* Hộp thoại điều chỉnh số dư ví thủ công (không tính vào tổng thu/chi) */}
-      {adjustingWallet && (
+      {/* Hộp thoại chỉnh sửa đầy đủ thông tin ví, điều chỉnh số dư thực tế và xóa ví */}
+      {editingWallet && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={`Điều chỉnh số dư ví ${adjustingWallet.name}`}
+          aria-label={`Chỉnh sửa ví ${editingWallet.name}`}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[1px]"
         >
-          <form
-            onSubmit={handleAdjustWalletBalance}
-            className="w-full max-w-[440px] rounded-t-3xl sm:rounded-3xl bg-white p-4 pb-[calc(env(safe-area-inset-bottom,0px)+48px)] sm:pb-5 space-y-3.5 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
+          <div className="w-full max-w-[440px] max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl">
+            <div className="shrink-0 flex items-center justify-between px-4 pt-4 pb-3 border-b border-slate-100">
               <h3 className="text-[16px] font-bold text-slate-900">
-                Điều chỉnh số dư: {adjustingWallet.name}
+                Chỉnh sửa ví: {editingWallet.name}
               </h3>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteEditedWallet()}
+                  aria-label={
+                    confirmDeleteWallet
+                      ? `Xác nhận xóa ví ${editingWallet.name}`
+                      : `Xóa ví ${editingWallet.name}`
+                  }
+                  className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[12px] font-semibold cursor-pointer ${
+                    confirmDeleteWallet
+                      ? "bg-rose-600 text-white"
+                      : "text-rose-600 hover:bg-rose-50"
+                  }`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {confirmDeleteWallet ? "Xác nhận xóa" : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingWallet(null)}
+                  aria-label="Đóng chỉnh sửa ví"
+                  className="w-9 h-9 rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <form
+              id="wallet-edit-form"
+              onSubmit={handleSaveEditedWallet}
+              className="flex-1 overflow-y-auto px-4 py-3 space-y-3"
+            >
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="wallet-edit-name"
+                    className="block text-[12px] font-semibold text-slate-600"
+                  >
+                    Tên ví
+                  </label>
+                  <input
+                    id="wallet-edit-name"
+                    type="text"
+                    value={editWalletName}
+                    onChange={(e) => setEditWalletName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] focus:border-[#059669] focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="wallet-edit-kind"
+                    className="block text-[12px] font-semibold text-slate-600"
+                  >
+                    Loại ví
+                  </label>
+                  <select
+                    id="wallet-edit-kind"
+                    value={editWalletKind}
+                    onChange={(e) => setEditWalletKind(e.target.value as WalletKind)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-[13px]"
+                  >
+                    <option value="cash">Tiền mặt</option>
+                    <option value="bank_ewallet">Ngân hàng / Ví</option>
+                    <option value="credit">Tín dụng / Trả sau</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="wallet-adjust-balance"
+                  className="block text-[12px] font-semibold text-slate-600"
+                >
+                  Số dư thực tế hiện có (VND)
+                </label>
+                <input
+                  id="wallet-adjust-balance"
+                  type="text"
+                  inputMode="text"
+                  value={adjustBalanceInput}
+                  onChange={(e) => setAdjustBalanceInput(e.target.value)}
+                  placeholder="Ví dụ: 15000000 hoặc -500000"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[18px] font-bold text-slate-900 tabular-money focus:border-[#059669] focus:bg-white focus:outline-none"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Chỉ cập nhật lại tài sản thực của ví, <strong>không</strong> tạo giao dịch và <strong>không</strong> tính vào tổng thu/chi tháng.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-[12px] font-semibold text-slate-600">
+                  Biểu tượng & Màu sắc
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {WALLET_ICON_OPTIONS.map((ic) => (
+                    <button
+                      key={ic}
+                      type="button"
+                      onClick={() => setEditWalletIcon(ic)}
+                      aria-label={`Chọn icon ví ${ic}`}
+                      className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
+                        editWalletIcon === ic
+                          ? "border-[#059669] bg-emerald-50 text-[#059669]"
+                          : "border-slate-200 text-slate-600"
+                      }`}
+                    >
+                      <CategoryIcon name={ic} className="w-4 h-4" />
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {WALLET_COLOR_OPTIONS.map((clr) => (
+                    <button
+                      key={clr}
+                      type="button"
+                      onClick={() => setEditWalletColor(clr)}
+                      aria-label={`Chọn màu ví ${clr}`}
+                      className={`w-7 h-7 rounded-full cursor-pointer ${
+                        editWalletColor === clr ? "ring-2 ring-offset-2 ring-slate-800" : ""
+                      }`}
+                      style={{ backgroundColor: clr }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <label className="flex items-center gap-2 text-[12px] text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editWalletDefault}
+                    onChange={(e) => setEditWalletDefault(e.target.checked)}
+                    className="rounded border-slate-300 text-[#059669] focus:ring-[#059669]"
+                  />
+                  Đặt làm ví mặc định khi ghi giao dịch mới
+                </label>
+                <label className="flex items-center gap-2 text-[12px] text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editWalletExclude}
+                    onChange={(e) => setEditWalletExclude(e.target.checked)}
+                    className="rounded border-slate-300 text-[#059669] focus:ring-[#059669]"
+                  />
+                  Không tính vào Tài sản ròng cá nhân (quỹ giữ hộ / quỹ chung)
+                </label>
+              </div>
+            </form>
+
+            <div className="shrink-0 border-t border-slate-100 bg-white px-4 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+48px)] sm:pb-5 space-y-2">
+              {adjustError && (
+                <p role="alert" className="text-[12px] font-medium text-rose-600">
+                  {adjustError}
+                </p>
+              )}
               <button
-                type="button"
-                onClick={() => setAdjustingWallet(null)}
-                aria-label="Đóng điều chỉnh số dư"
-                className="w-9 h-9 rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                type="submit"
+                form="wallet-edit-form"
+                className="w-full rounded-2xl bg-[#059669] hover:bg-[#047857] py-3 text-[14px] font-bold text-white cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                Cập nhật số dư & lưu ví
               </button>
             </div>
-
-            <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-[12px] text-slate-600 flex items-center justify-between">
-              <span>Số dư hiện tính trên sổ:</span>
-              <strong className="text-slate-900 tabular-money">
-                {formatVnd(
-                  walletBalances[adjustingWallet.id] ?? adjustingWallet.initialBalance
-                )}
-              </strong>
-            </div>
-
-            <div className="space-y-1">
-              <label
-                htmlFor="wallet-adjust-balance"
-                className="block text-[12px] font-semibold text-slate-600"
-              >
-                Số dư thực tế hiện có (VND)
-              </label>
-              <input
-                id="wallet-adjust-balance"
-                type="text"
-                inputMode="text"
-                value={adjustBalanceInput}
-                onChange={(e) => setAdjustBalanceInput(e.target.value)}
-                placeholder="Ví dụ: 15000000 hoặc -500000"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[18px] font-bold text-slate-900 tabular-money focus:border-[#059669] focus:bg-white focus:outline-none"
-              />
-              <p className="text-[11px] text-slate-500">
-                Chỉ cập nhật lại tài sản thực của ví, <strong>không</strong> tạo giao dịch và <strong>không</strong> làm thay đổi tổng thu/chi tháng.
-              </p>
-            </div>
-
-            {adjustError && (
-              <p role="alert" className="text-[12px] font-medium text-rose-600">
-                {adjustError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="w-full rounded-2xl bg-[#059669] hover:bg-[#047857] py-3 text-[14px] font-bold text-white cursor-pointer"
-            >
-              Cập nhật số dư
-            </button>
-          </form>
+          </div>
         </div>
       )}
+
+      <TransactionDrilldownModal
+        open={Boolean(drilldownWallet)}
+        title={drilldownWallet ? `Chi tiết ví: ${drilldownWallet.name}` : ""}
+        subtitle={`${drilldownTransactions.length} giao dịch phát sinh`}
+        summaryCards={drilldownSummaryCards}
+        transactions={drilldownTransactions}
+        wallets={snapshot.wallets}
+        categories={snapshot.categories}
+        focusWalletId={drilldownWallet?.id}
+        onClose={() => setDrilldownWallet(null)}
+        onSelectTransaction={(tx) => {
+          setDrilldownWallet(null);
+          openComposer(tx);
+        }}
+      />
     </div>
   );
 };

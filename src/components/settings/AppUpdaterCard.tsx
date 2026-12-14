@@ -86,7 +86,7 @@ export const AppUpdaterCard: React.FC<AppUpdaterCardProps> = ({ onToast }) => {
           </h3>
         </div>
         <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-slate-700">
-          v{updateInfo?.currentVersion || "0.1.2"}
+          v{updateInfo?.currentVersion || "0.1.3"}
         </span>
       </div>
 

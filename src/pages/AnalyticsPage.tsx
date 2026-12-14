@@ -3,7 +3,11 @@ import { Check, Pencil } from "lucide-react";
 import type { AnalyticsPeriod } from "../../shared/ledger.types";
 import { DonutChart } from "../components/charts/DonutChart";
 import { CategoryIcon } from "../components/common/CategoryIcon";
-import { computeCategoryBreakdown } from "../services/ledger-storage.service";
+import { TransactionDrilldownModal } from "../components/transactions/TransactionDrilldownModal";
+import {
+  computeCategoryBreakdown,
+  filterTransactionsForCategoryBreakdown,
+} from "../services/ledger-storage.service";
 import { useLedger } from "../state/ledger-context";
 import { formatVnd, toLocalDateKey } from "../utils/currency";
 
@@ -18,7 +22,7 @@ const PERIOD_TABS: Array<{ key: AnalyticsPeriod; label: string }> = [
  * Màn hình Phân tích gộp gọn Ngân sách tháng và Biểu đồ tỷ trọng danh mục.
  */
 export const AnalyticsPage: React.FC = () => {
-  const { snapshot, selectedMonth, budgetStatus, updateMonthlyBudget } =
+  const { snapshot, selectedMonth, budgetStatus, updateMonthlyBudget, openComposer } =
     useLedger();
 
   const [period, setPeriod] = useState<AnalyticsPeriod>("month");
@@ -28,6 +32,11 @@ export const AnalyticsPage: React.FC = () => {
 
   const [editingBudget, setEditingBudget] = useState(false);
   const [budgetInput, setBudgetInput] = useState(String(budgetStatus.limit));
+  const [selectedDrilldown, setSelectedDrilldown] = useState<{
+    categoryId: string;
+    title: string;
+    totalAmount: number;
+  } | null>(null);
 
   const breakdown = useMemo(
     () =>
@@ -47,6 +56,32 @@ export const AnalyticsPage: React.FC = () => {
   const totalBreakdownAmount = useMemo(
     () => breakdown.reduce((sum, item) => sum + item.amount, 0),
     [breakdown]
+  );
+
+  const drilldownTransactions = useMemo(
+    () =>
+      selectedDrilldown
+        ? filterTransactionsForCategoryBreakdown({
+            transactions: snapshot.transactions,
+            wallets: snapshot.wallets,
+            type: flowType,
+            period,
+            monthKey: selectedMonth,
+            categoryId: selectedDrilldown.categoryId,
+            customStart,
+            customEnd,
+          })
+        : [],
+    [
+      customEnd,
+      customStart,
+      flowType,
+      period,
+      selectedDrilldown,
+      selectedMonth,
+      snapshot.transactions,
+      snapshot.wallets,
+    ]
   );
 
   const progressColor =
@@ -201,20 +236,51 @@ export const AnalyticsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Biểu đồ vòng Donut SVG */}
-        <div className="py-2">
+        {/* Biểu đồ vòng Donut SVG (bấm để xem toàn bộ giao dịch trong kỳ) */}
+        <button
+          type="button"
+          onClick={() => {
+            if (totalBreakdownAmount <= 0) return;
+            setSelectedDrilldown({
+              categoryId: "__all__",
+              title:
+                flowType === "expense"
+                  ? "Chi tiết toàn bộ khoản chi"
+                  : "Chi tiết toàn bộ khoản thu",
+              totalAmount: totalBreakdownAmount,
+            });
+          }}
+          aria-label={
+            flowType === "expense"
+              ? "Xem chi tiết toàn bộ khoản chi"
+              : "Xem chi tiết toàn bộ khoản thu"
+          }
+          className="w-full py-2 rounded-2xl hover:bg-slate-50/70 transition-colors cursor-pointer"
+        >
           <DonutChart
             items={breakdown}
             centerLabel={flowType === "expense" ? "Tổng chi" : "Tổng thu"}
             totalAmount={totalBreakdownAmount}
           />
-        </div>
+        </button>
 
-        {/* Bảng xếp hạng tỷ trọng danh mục */}
+        {/* Bảng xếp hạng tỷ trọng danh mục (bấm vào từng mục để xem chi tiết giao dịch) */}
         {breakdown.length > 0 ? (
-          <div className="space-y-3 pt-1">
+          <div className="space-y-2 pt-1">
             {breakdown.map((item) => (
-              <div key={item.categoryId} className="space-y-1.5">
+              <button
+                key={item.categoryId}
+                type="button"
+                onClick={() =>
+                  setSelectedDrilldown({
+                    categoryId: item.categoryId,
+                    title: item.categoryName,
+                    totalAmount: item.amount,
+                  })
+                }
+                aria-label={`Xem chi tiết danh mục ${item.categoryName}`}
+                className="w-full text-left rounded-xl p-2 -mx-2 hover:bg-slate-50 transition-colors space-y-1.5 cursor-pointer"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
@@ -228,7 +294,7 @@ export const AnalyticsPage: React.FC = () => {
                         {item.categoryName}
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        {item.count} giao dịch · {item.percentage}%
+                        {item.count} giao dịch · {item.percentage}% · Chạm để xem chi tiết
                       </p>
                     </div>
                   </div>
@@ -245,7 +311,7 @@ export const AnalyticsPage: React.FC = () => {
                     }}
                   />
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         ) : (
@@ -254,6 +320,36 @@ export const AnalyticsPage: React.FC = () => {
           </p>
         )}
       </section>
+
+      <TransactionDrilldownModal
+        open={Boolean(selectedDrilldown)}
+        title={selectedDrilldown?.title || ""}
+        subtitle={`${drilldownTransactions.length} giao dịch`}
+        summaryCards={
+          selectedDrilldown
+            ? [
+                {
+                  label: flowType === "expense" ? "Tổng chi" : "Tổng thu",
+                  value: formatVnd(selectedDrilldown.totalAmount),
+                  tone: flowType === "expense" ? "negative" : "positive",
+                },
+                {
+                  label: "Số lượng",
+                  value: `${drilldownTransactions.length} khoản`,
+                  tone: "neutral",
+                },
+              ]
+            : undefined
+        }
+        transactions={drilldownTransactions}
+        wallets={snapshot.wallets}
+        categories={snapshot.categories}
+        onClose={() => setSelectedDrilldown(null)}
+        onSelectTransaction={(tx) => {
+          setSelectedDrilldown(null);
+          openComposer(tx);
+        }}
+      />
     </div>
   );
 };

@@ -8,12 +8,16 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Pencil,
   Plus,
   RefreshCw,
   Tag,
+  Trash2,
   UserCheck,
+  X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import type { CategoryItem } from "../../shared/ledger.types";
 import { CategoryIcon } from "../components/common/CategoryIcon";
 import { AppUpdaterCard } from "../components/settings/AppUpdaterCard";
 import { NotificationRulesPanel } from "../components/settings/NotificationRulesPanel";
@@ -27,6 +31,33 @@ import { useLedger } from "../state/ledger-context";
  * - Quản lý danh mục tùy chỉnh (thêm/ẩn danh mục Thu & Chi).
  * - Xuất CSV Excel và sao lưu JSON an toàn.
  */
+const CATEGORY_ICON_OPTIONS = [
+  "utensils",
+  "coffee",
+  "car",
+  "shopping-bag",
+  "home",
+  "briefcase",
+  "sparkles",
+  "heart-handshake",
+  "shield",
+  "wallet",
+  "trending-up",
+  "gift",
+  "tag",
+];
+
+const CATEGORY_COLOR_OPTIONS = [
+  "#059669",
+  "#EA580C",
+  "#0284C7",
+  "#7C3AED",
+  "#DB2777",
+  "#DC2626",
+  "#0D9488",
+  "#64748B",
+];
+
 export const SettingsPage: React.FC = () => {
   const {
     user,
@@ -38,6 +69,8 @@ export const SettingsPage: React.FC = () => {
     updateCloudSettings,
     syncNowWithTurso,
     addCategory,
+    saveCategory,
+    deleteCategory,
     toggleArchiveCategory,
     showToast,
   } = useLedger();
@@ -48,6 +81,13 @@ export const SettingsPage: React.FC = () => {
   const [showPasskey, setShowPasskey] = useState(false);
   const [catName, setCatName] = useState("");
   const [catType, setCatType] = useState<"expense" | "income">("expense");
+  const [editingCategory, setEditingCategory] = useState<CategoryItem | null>(null);
+  const [editCatName, setEditCatName] = useState("");
+  const [editCatType, setEditCatType] = useState<"expense" | "income">("expense");
+  const [editCatIcon, setEditCatIcon] = useState("tag");
+  const [editCatColor, setEditCatColor] = useState("#059669");
+  const [editCatError, setEditCatError] = useState<string | null>(null);
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState(false);
   const [ingestLogs, setIngestLogs] = useState<
     Array<{
       transaction_id: string;
@@ -103,6 +143,46 @@ export const SettingsPage: React.FC = () => {
       color: catType === "income" ? "#059669" : "#6366F1",
     });
     setCatName("");
+  };
+
+  const openEditCategoryModal = (cat: CategoryItem) => {
+    setEditingCategory(cat);
+    setEditCatName(cat.name);
+    setEditCatType(cat.type);
+    setEditCatIcon(cat.icon || "tag");
+    setEditCatColor(cat.color || "#059669");
+    setEditCatError(null);
+    setConfirmDeleteCat(false);
+  };
+
+  const handleSaveEditedCategory = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingCategory) return;
+    setEditCatError(null);
+    try {
+      await saveCategory({
+        id: editingCategory.id,
+        name: editCatName,
+        type: editCatType,
+        icon: editCatIcon,
+        color: editCatColor,
+      });
+      setEditingCategory(null);
+    } catch (err) {
+      setEditCatError(
+        err instanceof Error ? err.message : "Không thể cập nhật danh mục."
+      );
+    }
+  };
+
+  const handleDeleteEditedCategory = async () => {
+    if (!editingCategory) return;
+    if (!confirmDeleteCat) {
+      setConfirmDeleteCat(true);
+      return;
+    }
+    await deleteCategory(editingCategory.id);
+    setEditingCategory(null);
   };
 
   const triggerDownload = (content: string, filename: string, mime: string) => {
@@ -302,8 +382,9 @@ export const SettingsPage: React.FC = () => {
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => void toggleArchiveCategory(cat.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium cursor-pointer ${
+                onClick={() => openEditCategoryModal(cat)}
+                aria-label={`Chỉnh sửa danh mục: ${cat.name}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium cursor-pointer hover:border-[#059669] ${
                   cat.isArchived
                     ? "border-slate-200 bg-slate-100 text-slate-400 line-through"
                     : "border-slate-200 bg-white text-slate-700"
@@ -316,6 +397,7 @@ export const SettingsPage: React.FC = () => {
                   <CategoryIcon name={cat.icon} className="w-2.5 h-2.5" />
                 </span>
                 {cat.name}
+                <Pencil className="w-2.5 h-2.5 text-slate-400" />
               </button>
             ))}
         </div>
@@ -449,6 +531,158 @@ export const SettingsPage: React.FC = () => {
 
       {/* Kiểm tra và tự động cập nhật phiên bản APK */}
       <AppUpdaterCard onToast={showToast} />
+
+      {/* Hộp thoại chỉnh sửa / ẩn / xóa danh mục */}
+      {editingCategory && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Chỉnh sửa danh mục ${editingCategory.name}`}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[1px]"
+        >
+          <div className="w-full max-w-[440px] max-h-[86dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl">
+            <div className="shrink-0 flex items-center justify-between px-4 pt-4 pb-3 border-b border-slate-100">
+              <h3 className="text-[16px] font-bold text-slate-900">
+                Chỉnh sửa danh mục
+              </h3>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteEditedCategory()}
+                  aria-label={
+                    confirmDeleteCat
+                      ? `Xác nhận xóa danh mục ${editingCategory.name}`
+                      : `Xóa danh mục ${editingCategory.name}`
+                  }
+                  className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[12px] font-semibold cursor-pointer ${
+                    confirmDeleteCat
+                      ? "bg-rose-600 text-white"
+                      : "text-rose-600 hover:bg-rose-50"
+                  }`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {confirmDeleteCat ? "Xác nhận xóa" : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingCategory(null)}
+                  aria-label="Đóng chỉnh sửa danh mục"
+                  className="w-9 h-9 rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <form
+              id="category-edit-form"
+              onSubmit={handleSaveEditedCategory}
+              className="flex-1 overflow-y-auto px-4 py-3 space-y-3"
+            >
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="col-span-2 space-y-1">
+                  <label
+                    htmlFor="cat-edit-name"
+                    className="block text-[12px] font-semibold text-slate-600"
+                  >
+                    Tên danh mục
+                  </label>
+                  <input
+                    id="cat-edit-name"
+                    type="text"
+                    value={editCatName}
+                    onChange={(e) => setEditCatName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] focus:border-[#059669] focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="cat-edit-type"
+                    className="block text-[12px] font-semibold text-slate-600"
+                  >
+                    Loại
+                  </label>
+                  <select
+                    id="cat-edit-type"
+                    value={editCatType}
+                    onChange={(e) =>
+                      setEditCatType(e.target.value as "expense" | "income")
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-[13px]"
+                  >
+                    <option value="expense">Chi tiêu</option>
+                    <option value="income">Thu nhập</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-[12px] font-semibold text-slate-600">
+                  Biểu tượng & Màu sắc
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {CATEGORY_ICON_OPTIONS.map((ic) => (
+                    <button
+                      key={ic}
+                      type="button"
+                      onClick={() => setEditCatIcon(ic)}
+                      aria-label={`Chọn icon danh mục ${ic}`}
+                      className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
+                        editCatIcon === ic
+                          ? "border-[#059669] bg-emerald-50 text-[#059669]"
+                          : "border-slate-200 text-slate-600"
+                      }`}
+                    >
+                      <CategoryIcon name={ic} className="w-4 h-4" />
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {CATEGORY_COLOR_OPTIONS.map((clr) => (
+                    <button
+                      key={clr}
+                      type="button"
+                      onClick={() => setEditCatColor(clr)}
+                      aria-label={`Chọn màu danh mục ${clr}`}
+                      className={`w-7 h-7 rounded-full cursor-pointer ${
+                        editCatColor === clr ? "ring-2 ring-offset-2 ring-slate-800" : ""
+                      }`}
+                      style={{ backgroundColor: clr }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </form>
+
+            <div className="shrink-0 border-t border-slate-100 bg-white px-4 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+48px)] sm:pb-5 space-y-2">
+              {editCatError && (
+                <p role="alert" className="text-[12px] font-medium text-rose-600">
+                  {editCatError}
+                </p>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void toggleArchiveCategory(editingCategory.id);
+                    setEditingCategory(null);
+                  }}
+                  className="rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 px-4 py-3 text-[13px] font-semibold text-slate-700 cursor-pointer"
+                >
+                  {editingCategory.isArchived ? "Hiện lại" : "Ẩn bớt"}
+                </button>
+                <button
+                  type="submit"
+                  form="category-edit-form"
+                  className="flex-1 rounded-2xl bg-[#059669] hover:bg-[#047857] py-3 text-[14px] font-bold text-white cursor-pointer"
+                >
+                  Lưu danh mục
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
