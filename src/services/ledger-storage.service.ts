@@ -321,7 +321,13 @@ export function computeMonthlyCashflow(
         grossIncome += Math.round(tx.amount);
       }
     } else if (tx.type === "expense") {
-      directExpense += Math.round(tx.amount);
+      // Giao dịch chi lẻ bằng ví tín dụng/trả sau chỉ làm tăng dư nợ ví đó,
+      // chỉ tính vào thực chi khi người dùng chuyển khoản trả nợ vào ví credit
+      const isCreditExpense =
+        wallets.length > 0 && walletMap.get(tx.accountId)?.kind === "credit";
+      if (!isCreditExpense) {
+        directExpense += Math.round(tx.amount);
+      }
     } else if (wallets.length > 0) {
       if (isDebtRepaymentTransfer(tx, walletMap)) {
         debtRepayment += Math.round(tx.amount) + Math.round(tx.fee || 0);
@@ -432,6 +438,13 @@ export function computeCategoryBreakdown(options: {
   for (const tx of transactions) {
     if (tx.deletedAt) continue;
 
+    const isCreditExpense =
+      type === "expense" &&
+      tx.type === "expense" &&
+      wallets.length > 0 &&
+      walletMap.get(tx.accountId)?.kind === "credit";
+    if (isCreditExpense) continue;
+
     const isDebtRepay =
       type === "expense" &&
       wallets.length > 0 &&
@@ -529,6 +542,13 @@ export function filterTransactionsForCategoryBreakdown(options: {
   return transactions
     .filter((tx) => {
       if (tx.deletedAt) return false;
+
+      const isCreditExpense =
+        type === "expense" &&
+        tx.type === "expense" &&
+        wallets.length > 0 &&
+        walletMap.get(tx.accountId)?.kind === "credit";
+      if (isCreditExpense) return false;
 
       const isDebtRepay =
         type === "expense" &&
@@ -764,7 +784,40 @@ export class LedgerStorageService {
       ? snapshot.transactions.map((t) => (t.id === record.id ? record : t))
       : [record, ...snapshot.transactions];
 
-    const next = { ...snapshot, transactions: nextTransactions };
+    // Tự động khớp tiến độ khoản trả góp / trả sau khi thêm mới lệnh chuyển khoản vào ví nợ
+    let nextCommitments = snapshot.commitments ?? [];
+    if (!existing && record.type === "transfer" && record.toAccountId) {
+      const monthKey = record.occurredOn.slice(0, 7);
+      nextCommitments = nextCommitments.map((c) => {
+        if (
+          c.deletedAt ||
+          !c.isActive ||
+          (c.kind !== "installment" && c.kind !== "revolving_credit") ||
+          c.targetAccountId !== record.toAccountId ||
+          c.lastPaidMonth === monthKey
+        ) {
+          return c;
+        }
+        const nextPaidTerms =
+          c.kind === "installment"
+            ? c.totalTerms && c.totalTerms > 0
+              ? Math.min(c.totalTerms, (c.paidTerms ?? 0) + 1)
+              : (c.paidTerms ?? 0) + 1
+            : c.paidTerms;
+        return {
+          ...c,
+          paidTerms: nextPaidTerms,
+          lastPaidMonth: monthKey,
+          updatedAt: now,
+        };
+      });
+    }
+
+    const next = {
+      ...snapshot,
+      transactions: nextTransactions,
+      commitments: nextCommitments,
+    };
     await this.saveSnapshot(next);
     return next;
   }
@@ -1009,6 +1062,7 @@ export class LedgerStorageService {
       dueDay: number;
       sourceAccountId: string;
       targetAccountId?: string;
+      autoCreateDebtWallet?: boolean;
       categoryId?: string;
       totalTerms?: number;
       paidTerms?: number;
@@ -1024,31 +1078,62 @@ export class LedgerStorageService {
     if (!input.sourceAccountId) {
       throw new Error("Vui lòng chọn ví trích tiền thanh toán.");
     }
-    if (
-      (input.kind === "installment" || input.kind === "revolving_credit") &&
-      (!input.targetAccountId || input.targetAccountId === input.sourceAccountId)
-    ) {
-      throw new Error("Ví nợ / trả sau nhận tiền phải khác ví nguồn thanh toán.");
-    }
 
     const amount = Math.max(0, Math.round(input.amount || 0));
     if (input.kind !== "revolving_credit" && amount <= 0) {
       throw new Error("Số tiền định kỳ phải lớn hơn 0.");
     }
 
-    const dueDay = Math.min(31, Math.max(1, Math.round(input.dueDay || 1)));
-    const now = new Date().toISOString();
-    const list = snapshot.commitments ?? [];
-    const existing = input.id ? list.find((c) => c.id === input.id) : undefined;
-
     const totalTerms =
       input.kind === "installment" && input.totalTerms && input.totalTerms > 0
         ? Math.round(input.totalTerms)
         : undefined;
+    const list = snapshot.commitments ?? [];
+    const existing = input.id ? list.find((c) => c.id === input.id) : undefined;
     const paidTerms =
       input.kind === "installment"
         ? Math.max(0, Math.round(input.paidTerms ?? existing?.paidTerms ?? 0))
         : undefined;
+
+    const dueDay = Math.min(31, Math.max(1, Math.round(input.dueDay || 1)));
+    const now = new Date().toISOString();
+
+    let nextWallets = snapshot.wallets;
+    let resolvedTargetAccountId =
+      input.kind === "fixed_expense" ? undefined : input.targetAccountId;
+
+    // Nếu tạo mới khoản trả góp và bật tùy chọn tự tạo ví nợ riêng -> tạo ví credit mang dư nợ còn lại
+    if (
+      !existing &&
+      input.kind === "installment" &&
+      input.autoCreateDebtWallet
+    ) {
+      const remainingTerms =
+        totalTerms && totalTerms > 0 ? Math.max(0, totalTerms - (paidTerms ?? 0)) : 1;
+      const remainingDebt = remainingTerms * amount;
+      const newWalletId = generateId("wallet");
+      const debtWallet: WalletAccount = {
+        id: newWalletId,
+        name: `Nợ: ${title}`.slice(0, 48),
+        kind: "credit",
+        initialBalance: -remainingDebt,
+        icon: "credit-card",
+        color: "#EA580C",
+        isDefault: false,
+        excludeFromTotal: false,
+        isArchived: false,
+        updatedAt: now,
+      };
+      nextWallets = [...snapshot.wallets, debtWallet];
+      resolvedTargetAccountId = newWalletId;
+    }
+
+    if (
+      (input.kind === "installment" || input.kind === "revolving_credit") &&
+      (!resolvedTargetAccountId || resolvedTargetAccountId === input.sourceAccountId)
+    ) {
+      throw new Error("Ví nợ / trả sau nhận tiền phải khác ví nguồn thanh toán.");
+    }
 
     const record: RecurringCommitment = {
       id: existing?.id ?? input.id ?? generateId("cmt"),
@@ -1057,8 +1142,7 @@ export class LedgerStorageService {
       amount: input.kind === "revolving_credit" ? 0 : amount,
       dueDay,
       sourceAccountId: input.sourceAccountId,
-      targetAccountId:
-        input.kind === "fixed_expense" ? undefined : input.targetAccountId,
+      targetAccountId: resolvedTargetAccountId,
       categoryId: input.kind === "fixed_expense" ? input.categoryId : undefined,
       totalTerms,
       paidTerms,
@@ -1075,7 +1159,11 @@ export class LedgerStorageService {
       ? list.map((c) => (c.id === record.id ? record : c))
       : [...list, record];
 
-    const next = { ...snapshot, commitments: nextCommitments };
+    const next = {
+      ...snapshot,
+      wallets: nextWallets,
+      commitments: nextCommitments,
+    };
     await this.saveSnapshot(next);
     return next;
   }

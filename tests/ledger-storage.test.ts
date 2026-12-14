@@ -121,4 +121,70 @@ describe("LedgerStorageService — Kế toán Tất định & Local-First", () =
     const dinner = merged.transactions.find((t) => t.id === "tx_seed_dinner");
     expect(dinner?.deletedAt).toBeDefined();
   });
+
+  it("không tính chi tiêu lẻ trên ví credit vào Tổng chi/Phân tích; tự tạo ví nợ và tự khớp kỳ khi chuyển khoản trả nợ", async () => {
+    const adapter = createPlatformAdapter({ forceWebMode: true });
+    const service = new LedgerStorageService(adapter);
+
+    let snap = createDefaultSeedSnapshot("2026-12-07T08:00:00.000Z");
+
+    // 1. Giao dịch chi lẻ trên ví credit (SPayLater) chỉ làm tăng dư nợ ví, KHÔNG tính vào directExpense / Phân tích
+    snap = await service.upsertTransaction(snap, {
+      type: "expense",
+      amount: 300_000,
+      accountId: "wallet_spay",
+      categoryId: "cat_food",
+      note: "Mua sắm trả sau",
+      occurredOn: "2026-12-08",
+    });
+
+    const cashflow = computeMonthlyCashflow(snap.transactions, "2026-12", snap.wallets);
+    expect(cashflow.directExpense).toBe(80_000);
+    expect(cashflow.debtRepayment).toBe(500_000);
+
+    const breakdown = computeCategoryBreakdown({
+      transactions: snap.transactions,
+      categories: snap.categories,
+      wallets: snap.wallets,
+      type: "expense",
+      period: "month",
+      monthKey: "2026-12",
+    });
+    const foodItem = breakdown.find((b) => b.categoryId === "cat_food");
+    expect(foodItem?.amount).toBe(80_000);
+
+    // 2. Tạo khoản trả góp tự tạo ví nợ riêng (còn 3 kỳ * 1.000.000 = -3.000.000)
+    snap = await service.upsertCommitment(snap, {
+      title: "Góp Laptop",
+      kind: "installment",
+      amount: 1_000_000,
+      dueDay: 15,
+      sourceAccountId: "wallet_mb",
+      autoCreateDebtWallet: true,
+      totalTerms: 12,
+      paidTerms: 9,
+    });
+
+    const laptopWallet = snap.wallets.find((w) => w.name === "Nợ: Góp Laptop");
+    expect(laptopWallet).toBeDefined();
+    expect(laptopWallet?.kind).toBe("credit");
+    expect(laptopWallet?.initialBalance).toBe(-3_000_000);
+
+    // 3. Chuyển khoản thủ công từ MB -> ví Nợ: Góp Laptop -> trừ giảm nợ còn -2.000.000 & tự tăng paidTerms lên 10
+    snap = await service.upsertTransaction(snap, {
+      type: "transfer",
+      amount: 1_000_000,
+      accountId: "wallet_mb",
+      toAccountId: laptopWallet!.id,
+      note: "Chuyển trả góp Laptop kỳ 10",
+      occurredOn: "2026-12-14",
+    });
+
+    const balances = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balances[laptopWallet!.id]).toBe(-2_000_000);
+
+    const updatedCmt = snap.commitments?.find((c) => c.title === "Góp Laptop");
+    expect(updatedCmt?.paidTerms).toBe(10);
+    expect(updatedCmt?.lastPaidMonth).toBe("2026-12");
+  });
 });

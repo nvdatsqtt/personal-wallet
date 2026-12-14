@@ -115,7 +115,12 @@ export const WalletsPage: React.FC = () => {
   const [cmtCategoryId, setCmtCategoryId] = useState("");
   const [cmtTotalTerms, setCmtTotalTerms] = useState("12");
   const [cmtPaidTerms, setCmtPaidTerms] = useState("0");
+  const [cmtAutoCreateWallet, setCmtAutoCreateWallet] = useState(false);
   const [cmtError, setCmtError] = useState<string | null>(null);
+
+  // Trạng thái trả số tiền tùy chỉnh cho 1 khoản trả góp / trả sau
+  const [customPayId, setCustomPayId] = useState<string | null>(null);
+  const [customPayAmount, setCustomPayAmount] = useState("");
 
   const activeWallets = useMemo(
     () => snapshot.wallets.filter((w) => !w.deletedAt && !w.isArchived),
@@ -164,6 +169,7 @@ export const WalletsPage: React.FC = () => {
     setCmtCategoryId(expenseCategories[0]?.id ?? "");
     setCmtTotalTerms("12");
     setCmtPaidTerms("0");
+    setCmtAutoCreateWallet(false);
     setCmtError(null);
     setShowCommitmentForm(true);
   };
@@ -179,6 +185,7 @@ export const WalletsPage: React.FC = () => {
     setCmtCategoryId(c.categoryId || expenseCategories[0]?.id || "");
     setCmtTotalTerms(String(c.totalTerms ?? 12));
     setCmtPaidTerms(String(c.paidTerms ?? 0));
+    setCmtAutoCreateWallet(false);
     setCmtError(null);
     setShowCommitmentForm(true);
   };
@@ -200,9 +207,11 @@ export const WalletsPage: React.FC = () => {
         dueDay: parsedDueDay,
         sourceAccountId: cmtSourceId || defaultSourceWalletId,
         targetAccountId:
-          cmtKind === "fixed_expense"
+          cmtKind === "fixed_expense" || (cmtKind === "installment" && cmtAutoCreateWallet && !editingCommitmentId)
             ? undefined
             : cmtTargetId || defaultCreditWalletId,
+        autoCreateDebtWallet:
+          cmtKind === "installment" && !editingCommitmentId ? cmtAutoCreateWallet : false,
         categoryId:
           cmtKind === "fixed_expense"
             ? cmtCategoryId || expenseCategories[0]?.id
@@ -222,6 +231,27 @@ export const WalletsPage: React.FC = () => {
   const handlePayCommitment = async (commitmentId: string) => {
     try {
       await payCommitment({ commitmentId });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Không thể thực hiện thanh toán."
+      );
+    }
+  };
+
+  const handleCustomPaySubmit = async (
+    event: React.FormEvent,
+    commitmentId: string
+  ) => {
+    event.preventDefault();
+    const numeric = Number(customPayAmount.replace(/[^\d]/g, "")) || 0;
+    if (numeric <= 0) {
+      showToast("Vui lòng nhập số tiền chuyển khoản hợp lệ.");
+      return;
+    }
+    try {
+      await payCommitment({ commitmentId, customAmount: numeric });
+      setCustomPayId(null);
+      setCustomPayAmount("");
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : "Không thể thực hiện thanh toán."
@@ -570,33 +600,46 @@ export const WalletsPage: React.FC = () => {
             </div>
 
             {cmtKind === "installment" && (
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-500">
-                    Số kỳ đã trả
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    aria-label="Số kỳ đã trả"
-                    value={cmtPaidTerms}
-                    onChange={(e) => setCmtPaidTerms(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
-                  />
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-slate-500">
+                      Số kỳ đã trả
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      aria-label="Số kỳ đã trả"
+                      value={cmtPaidTerms}
+                      onChange={(e) => setCmtPaidTerms(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-slate-500">
+                      Tổng số kỳ
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      aria-label="Tổng số kỳ"
+                      value={cmtTotalTerms}
+                      onChange={(e) => setCmtTotalTerms(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-500">
-                    Tổng số kỳ
+                {!editingCommitmentId && (
+                  <label className="flex items-center gap-2 text-[12px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cmtAutoCreateWallet}
+                      onChange={(e) => setCmtAutoCreateWallet(e.target.checked)}
+                      className="rounded border-slate-300 text-[#059669] focus:ring-[#059669]"
+                    />
+                    Tự tạo ví nợ riêng với dư nợ còn lại cho khoản này
                   </label>
-                  <input
-                    type="number"
-                    min={1}
-                    aria-label="Tổng số kỳ"
-                    value={cmtTotalTerms}
-                    onChange={(e) => setCmtTotalTerms(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
-                  />
-                </div>
+                )}
               </div>
             )}
 
@@ -678,7 +721,18 @@ export const WalletsPage: React.FC = () => {
                   className="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetW = commitment.targetAccountId
+                          ? walletMap.get(commitment.targetAccountId)
+                          : undefined;
+                        if (targetW) setDrilldownWallet(targetW);
+                      }}
+                      className={`min-w-0 text-left ${
+                        commitment.targetAccountId ? "cursor-pointer" : "cursor-default"
+                      }`}
+                    >
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <p className="text-[14px] font-bold text-slate-900 truncate">
                           {commitment.title}
@@ -696,7 +750,7 @@ export const WalletsPage: React.FC = () => {
                           : `${srcName} → ${targetName}`}{" "}
                         · Hạn ngày {String(item.effectiveDueDay).padStart(2, "0")}
                       </p>
-                    </div>
+                    </button>
 
                     <div className="text-right shrink-0">
                       <p className="text-[14px] font-bold text-slate-900 tabular-money">
@@ -747,26 +801,70 @@ export const WalletsPage: React.FC = () => {
                       </button>
                     </div>
 
-                    {!item.isPaidForMonth && item.amountDue > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => void handlePayCommitment(commitment.id)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] hover:bg-[#047857] px-3 py-1.5 text-[12px] font-semibold text-white cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        {payButtonLabel}
-                      </button>
-                    ) : item.isPaidForMonth && !item.isCompletedAllTerms ? (
-                      <button
-                        type="button"
-                        onClick={() => void resetCommitmentStatus(commitment.id)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        Đặt lại chưa đóng
-                      </button>
-                    ) : null}
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      {commitment.kind !== "fixed_expense" && !item.isCompletedAllTerms && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomPayId((prev) =>
+                              prev === commitment.id ? null : commitment.id
+                            );
+                            setCustomPayAmount(
+                              item.amountDue > 0 ? String(item.amountDue) : ""
+                            );
+                          }}
+                          className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          Trả số khác
+                        </button>
+                      )}
+
+                      {!item.isPaidForMonth && item.amountDue > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => void handlePayCommitment(commitment.id)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] hover:bg-[#047857] px-3 py-1.5 text-[12px] font-semibold text-white cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {payButtonLabel}
+                        </button>
+                      ) : item.isPaidForMonth && !item.isCompletedAllTerms ? (
+                        <button
+                          type="button"
+                          onClick={() => void resetCommitmentStatus(commitment.id)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Đặt lại chưa đóng
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
+
+                  {customPayId === commitment.id && (
+                    <form
+                      onSubmit={(e) => void handleCustomPaySubmit(e, commitment.id)}
+                      className="flex items-center gap-2 pt-1 border-t border-slate-100"
+                    >
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label={`Số tiền chuyển khoản trả ${commitment.title}`}
+                        value={customPayAmount}
+                        onChange={(e) =>
+                          setCustomPayAmount(e.target.value.replace(/[^\d]/g, ""))
+                        }
+                        placeholder="Nhập số tiền chuyển trả..."
+                        className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[12px] tabular-money focus:border-[#059669] focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-sky-600 hover:bg-sky-700 px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        Chuyển trả
+                      </button>
+                    </form>
+                  )}
                 </article>
               );
             })}
