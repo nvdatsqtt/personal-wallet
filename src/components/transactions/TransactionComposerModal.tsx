@@ -170,85 +170,91 @@ export const TransactionComposerModal: React.FC = () => {
       aria-label={editingTransaction ? "Chỉnh sửa giao dịch" : "Ghi chép giao dịch mới"}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[1px]"
     >
-      <div className="w-full max-w-[440px] max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white p-4 pb-6 space-y-4 shadow-2xl">
-        {/* Tiêu đề modal */}
-        <div className="flex items-center justify-between">
-          <h2 className="text-[16px] font-bold text-slate-900">
-            {editingTransaction ? "Chỉnh sửa giao dịch" : "Ghi chép giao dịch"}
-          </h2>
-          <div className="flex items-center gap-1">
-            {editingTransaction && (
+      <div className="w-full max-w-[440px] max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl">
+        {/* Phần đầu cố định: Tiêu đề, gõ nhanh & 3 tab loại giao dịch */}
+        <div className="shrink-0 px-4 pt-4 pb-2 space-y-3 border-b border-slate-100">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[16px] font-bold text-slate-900">
+              {editingTransaction ? "Chỉnh sửa giao dịch" : "Ghi chép giao dịch"}
+            </h2>
+            <div className="flex items-center gap-1">
+              {editingTransaction && (
+                <button
+                  type="button"
+                  onClick={() => void handleDelete()}
+                  aria-label="Xóa giao dịch này"
+                  className="w-9 h-9 rounded-xl text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void handleDelete()}
-                aria-label="Xóa giao dịch này"
-                className="w-9 h-9 rounded-xl text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+                onClick={closeComposer}
+                aria-label="Đóng hộp thoại"
+                className="w-9 h-9 rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
               >
-                <Trash2 className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={closeComposer}
-              aria-label="Đóng hộp thoại"
-              className="w-9 h-9 rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            </div>
+          </div>
+
+          {/* Ô gõ nhanh 1 dòng thông minh */}
+          {!editingTransaction && (
+            <div className="flex items-center gap-2 rounded-2xl bg-emerald-50/80 border border-emerald-200 p-2">
+              <Sparkles className="w-4 h-4 text-[#059669] shrink-0 ml-1" />
+              <input
+                type="text"
+                aria-label="Gõ nhanh 1 dòng"
+                value={quickText}
+                onChange={(e) => setQuickText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleApplyQuickText();
+                  }
+                }}
+                placeholder="Gõ nhanh: ăn tối 80k mb, mb -> spay 2.1tr"
+                className="flex-1 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleApplyQuickText}
+                className="rounded-xl bg-[#059669] px-3 py-1.5 text-[12px] font-semibold text-white cursor-pointer"
+              >
+                Điền
+              </button>
+            </div>
+          )}
+
+          {/* 3 tab loại giao dịch rõ chữ, không bao giờ cắt cụt */}
+          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1">
+            {(
+              [
+                { key: "expense", label: "Chi tiêu", active: "bg-rose-600 text-white" },
+                { key: "income", label: "Thu nhập", active: "bg-[#059669] text-white" },
+                { key: "transfer", label: "Chuyển ví", active: "bg-sky-600 text-white" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setType(tab.key)}
+                className={`rounded-xl py-2 text-[13px] font-semibold transition-colors cursor-pointer ${
+                  type === tab.key ? tab.active : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Ô gõ nhanh 1 dòng thông minh */}
-        {!editingTransaction && (
-          <div className="flex items-center gap-2 rounded-2xl bg-emerald-50/80 border border-emerald-200 p-2">
-            <Sparkles className="w-4 h-4 text-[#059669] shrink-0 ml-1" />
-            <input
-              type="text"
-              aria-label="Gõ nhanh 1 dòng"
-              value={quickText}
-              onChange={(e) => setQuickText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleApplyQuickText();
-                }
-              }}
-              placeholder="Gõ nhanh: ăn tối 80k mb, mb -> spay 2.1tr"
-              className="flex-1 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-500 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={handleApplyQuickText}
-              className="rounded-xl bg-[#059669] px-3 py-1.5 text-[12px] font-semibold text-white cursor-pointer"
-            >
-              Điền
-            </button>
-          </div>
-        )}
-
-        {/* 3 tab loại giao dịch rõ chữ, không bao giờ cắt cụt */}
-        <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1">
-          {(
-            [
-              { key: "expense", label: "Chi tiêu", active: "bg-rose-600 text-white" },
-              { key: "income", label: "Thu nhập", active: "bg-[#059669] text-white" },
-              { key: "transfer", label: "Chuyển ví", active: "bg-sky-600 text-white" },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setType(tab.key)}
-              className={`rounded-xl py-2 text-[13px] font-semibold transition-colors cursor-pointer ${
-                type === tab.key ? tab.active : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form
+          id="tx-composer-form"
+          onSubmit={handleSubmit}
+          className="flex-1 overflow-y-auto px-4 py-3 space-y-3.5"
+        >
           {/* Ô nhập số tiền + Nút gợi ý mệnh giá nhanh */}
           <div className="space-y-2">
             <label
@@ -405,6 +411,10 @@ export const TransactionComposerModal: React.FC = () => {
             </div>
           </div>
 
+        </form>
+
+        {/* Chân hộp thoại cố định kèm đệm đáy an toàn tránh thanh điều hướng Android */}
+        <div className="shrink-0 border-t border-slate-100 bg-white px-4 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+48px)] sm:pb-5 space-y-2">
           {error && (
             <p role="alert" className="text-[12px] font-medium text-rose-600">
               {error}
@@ -413,11 +423,12 @@ export const TransactionComposerModal: React.FC = () => {
 
           <button
             type="submit"
+            form="tx-composer-form"
             className="w-full rounded-2xl bg-[#059669] hover:bg-[#047857] py-3 text-[14px] font-bold text-white transition-colors cursor-pointer"
           >
             {editingTransaction ? "Cập nhật giao dịch" : "Lưu giao dịch"}
           </button>
-        </form>
+        </div>
       </div>
     </div>
   );

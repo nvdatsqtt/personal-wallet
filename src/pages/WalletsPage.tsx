@@ -8,6 +8,7 @@ import {
   Plus,
   RotateCcw,
   Trash2,
+  X,
 } from "lucide-react";
 import type {
   CommitmentKind,
@@ -58,6 +59,11 @@ export const WalletsPage: React.FC = () => {
   const [initialBalance, setInitialBalance] = useState("0");
   const [excludeFromTotal, setExcludeFromTotal] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Trạng thái hộp thoại điều chỉnh số dư thực tế của ví (cập nhật qua initialBalance, không tính vào thu/chi)
+  const [adjustingWallet, setAdjustingWallet] = useState<WalletAccount | null>(null);
+  const [adjustBalanceInput, setAdjustBalanceInput] = useState("");
+  const [adjustError, setAdjustError] = useState<string | null>(null);
 
   // Trạng thái biểu mẫu thêm / sửa khoản cam kết định kỳ
   const [showCommitmentForm, setShowCommitmentForm] = useState(false);
@@ -217,6 +223,54 @@ export const WalletsPage: React.FC = () => {
       setShowAddForm(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể thêm ví.");
+    }
+  };
+
+  const openAdjustWalletBalance = (wallet: WalletAccount) => {
+    const current = walletBalances[wallet.id] ?? wallet.initialBalance;
+    setAdjustingWallet(wallet);
+    setAdjustBalanceInput(String(Math.round(current)));
+    setAdjustError(null);
+  };
+
+  const handleAdjustWalletBalance = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!adjustingWallet) return;
+    setAdjustError(null);
+
+    const trimmed = adjustBalanceInput.trim().replace(/[^\d-]/g, "");
+    if (!trimmed || trimmed === "-") {
+      setAdjustError("Vui lòng nhập số dư thực tế hợp lệ.");
+      return;
+    }
+
+    const targetBalance = Number(trimmed);
+    if (!Number.isFinite(targetBalance)) {
+      setAdjustError("Số dư thực tế không hợp lệ.");
+      return;
+    }
+
+    const currentBalance =
+      walletBalances[adjustingWallet.id] ?? adjustingWallet.initialBalance;
+    const delta = Math.round(targetBalance - currentBalance);
+    const nextInitialBalance = Math.round(adjustingWallet.initialBalance + delta);
+
+    try {
+      await saveWallet({
+        id: adjustingWallet.id,
+        name: adjustingWallet.name,
+        kind: adjustingWallet.kind,
+        initialBalance: nextInitialBalance,
+        icon: adjustingWallet.icon,
+        color: adjustingWallet.color,
+        isDefault: adjustingWallet.isDefault,
+        excludeFromTotal: adjustingWallet.excludeFromTotal,
+      });
+      setAdjustingWallet(null);
+    } catch (err) {
+      setAdjustError(
+        err instanceof Error ? err.message : "Không thể điều chỉnh số dư ví."
+      );
     }
   };
 
@@ -760,6 +814,16 @@ export const WalletsPage: React.FC = () => {
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
+                        onClick={() => openAdjustWalletBalance(wallet)}
+                        aria-label={`Điều chỉnh số dư: ${wallet.name}`}
+                        title="Điều chỉnh thủ công số dư thực tế (không tính vào thu/chi)"
+                        className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:bg-emerald-50 hover:text-[#059669] cursor-pointer"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => void handleTogglePinDefault(wallet)}
                         aria-label={`Ghim ví mặc định: ${wallet.name}`}
                         title="Ghim làm ví mặc định khi thêm giao dịch"
@@ -793,6 +857,78 @@ export const WalletsPage: React.FC = () => {
           </section>
         );
       })}
+
+      {/* Hộp thoại điều chỉnh số dư ví thủ công (không tính vào tổng thu/chi) */}
+      {adjustingWallet && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Điều chỉnh số dư ví ${adjustingWallet.name}`}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[1px]"
+        >
+          <form
+            onSubmit={handleAdjustWalletBalance}
+            className="w-full max-w-[440px] rounded-t-3xl sm:rounded-3xl bg-white p-4 pb-[calc(env(safe-area-inset-bottom,0px)+48px)] sm:pb-5 space-y-3.5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-[16px] font-bold text-slate-900">
+                Điều chỉnh số dư: {adjustingWallet.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAdjustingWallet(null)}
+                aria-label="Đóng điều chỉnh số dư"
+                className="w-9 h-9 rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-[12px] text-slate-600 flex items-center justify-between">
+              <span>Số dư hiện tính trên sổ:</span>
+              <strong className="text-slate-900 tabular-money">
+                {formatVnd(
+                  walletBalances[adjustingWallet.id] ?? adjustingWallet.initialBalance
+                )}
+              </strong>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="wallet-adjust-balance"
+                className="block text-[12px] font-semibold text-slate-600"
+              >
+                Số dư thực tế hiện có (VND)
+              </label>
+              <input
+                id="wallet-adjust-balance"
+                type="text"
+                inputMode="text"
+                value={adjustBalanceInput}
+                onChange={(e) => setAdjustBalanceInput(e.target.value)}
+                placeholder="Ví dụ: 15000000 hoặc -500000"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[18px] font-bold text-slate-900 tabular-money focus:border-[#059669] focus:bg-white focus:outline-none"
+              />
+              <p className="text-[11px] text-slate-500">
+                Chỉ cập nhật lại tài sản thực của ví, <strong>không</strong> tạo giao dịch và <strong>không</strong> làm thay đổi tổng thu/chi tháng.
+              </p>
+            </div>
+
+            {adjustError && (
+              <p role="alert" className="text-[12px] font-medium text-rose-600">
+                {adjustError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full rounded-2xl bg-[#059669] hover:bg-[#047857] py-3 text-[14px] font-bold text-white cursor-pointer"
+            >
+              Cập nhật số dư
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

@@ -131,4 +131,20 @@ describe("Zalo Expense Mini App — Integration Flow 4 Màn hình", () => {
     expect(screen.queryByText("Ví đích chuyển khoản phải khác ví nguồn.")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("cho phép điều chỉnh thủ công số dư thực tế của ví mà không tạo giao dịch mới", async () => {
+    const user = userEvent.setup();
+    renderExpenseApp("/wallets");
+
+    expect(await screen.findByText("Tài sản ròng cá nhân")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Điều chỉnh số dư: MB Bank/i }));
+    const adjustInput = await screen.findByLabelText("Số dư thực tế hiện có (VND)");
+    await user.clear(adjustInput);
+    await user.type(adjustInput, "10000000");
+    await user.click(screen.getByRole("button", { name: /Cập nhật số dư/i }));
+
+    expect(await screen.findByText("10.000.000 ₫")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });
