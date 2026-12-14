@@ -386,4 +386,97 @@ describe("LedgerStorageService — Kế toán Tất định & Local-First", () =
     expect(evalLend.paidAmount).toBe(3_000_000);
     expect(evalLend.isCompletedAllTerms).toBe(true);
   });
+
+  it("hỗ trợ 5 nghiệp vụ liên kết 1 bước kèm ghi chú (recordLinkedTransaction) và không tính trùng thu/chi", async () => {
+    const adapter = createPlatformAdapter({ forceWebMode: true });
+    const service = new LedgerStorageService(adapter);
+
+    let snap = createDefaultSeedSnapshot("2026-12-07T08:00:00.000Z");
+    const cashflowBefore = computeMonthlyCashflow(snap.transactions, "2026-12", snap.wallets);
+    const mbBefore = computeWalletBalances(snap.wallets, snap.transactions)["wallet_mb"];
+
+    // 1. Cho mượn 2.000.000đ từ MB Bank (tạo mới khoản cho mượn kèm ghi chú)
+    snap = await service.recordLinkedTransaction(snap, {
+      mode: "lend",
+      amount: 2_000_000,
+      accountId: "wallet_mb",
+      newTitle: "Hùng mượn đóng học",
+      counterparty: "Anh Hùng",
+      note: "Chuyển MB cho Hùng mượn đợt 1",
+      occurredOn: "2026-12-14",
+    });
+
+    const lendCmt = snap.commitments?.find((c) => c.title === "Hùng mượn đóng học");
+    expect(lendCmt).toBeDefined();
+    expect(lendCmt?.note).toBe("Anh Hùng");
+    expect(snap.transactions[0]?.note).toBe("Chuyển MB cho Hùng mượn đợt 1");
+
+    // 2. Thu nợ 1.000.000đ vào MB Bank -> còn lại 1.000.000đ
+    snap = await service.recordLinkedTransaction(snap, {
+      mode: "collect_lending",
+      amount: 1_000_000,
+      accountId: "wallet_mb",
+      commitmentId: lendCmt!.id,
+      note: "Hùng CK trả đợt 1",
+      occurredOn: "2026-12-14",
+    });
+
+    let balances = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balances[lendCmt!.targetAccountId!]).toBe(1_000_000);
+    expect(snap.transactions[0]?.note).toBe("Hùng CK trả đợt 1");
+
+    // 3. Đi vay 3.000.000đ chuyển vào MB Bank (không tính vào Thu nhập tháng)
+    snap = await service.recordLinkedTransaction(snap, {
+      mode: "borrow_to_wallet",
+      amount: 3_000_000,
+      accountId: "wallet_mb",
+      newTitle: "Vay anh Tuấn",
+      counterparty: "Anh Tuấn",
+      note: "Vay tiền mặt đóng tiền nhà",
+      occurredOn: "2026-12-14",
+    });
+
+    const debtCmt = snap.commitments?.find((c) => c.title === "Vay anh Tuấn");
+    expect(debtCmt).toBeDefined();
+    expect(snap.transactions[0]?.note).toBe("Vay tiền mặt đóng tiền nhà");
+
+    // 4. Mua chịu / nhờ chủ nợ trả hộ 500.000đ (cộng dồn vào khoản Vay anh Tuấn, không trừ ví MB)
+    snap = await service.recordLinkedTransaction(snap, {
+      mode: "borrow_expense",
+      amount: 500_000,
+      accountId: "",
+      categoryId: "cat_food",
+      commitmentId: debtCmt!.id,
+      note: "Anh Tuấn trả hộ tiền ăn trưa",
+      occurredOn: "2026-12-14",
+    });
+
+    balances = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balances[debtCmt!.targetAccountId!]).toBe(-3_500_000);
+    // MB Bank: -2tr (cho mượn) + 1tr (thu nợ) + 3tr (vay) = +2tr
+    expect(balances["wallet_mb"]).toBe(mbBefore + 2_000_000);
+
+    // Kiểm tra tổng Thu/Chi tháng không bị cộng nhầm tiền đi vay hay mua chịu
+    // (totalIncome giảm đúng 1.000.000đ ròng đã xuất sang ví Cho mượn ngoài tổng: 2tr cho mượn - 1tr thu hồi)
+    const cashflowMid = computeMonthlyCashflow(snap.transactions, "2026-12", snap.wallets);
+    expect(cashflowMid.totalIncome).toBe(cashflowBefore.totalIncome - 1_000_000);
+    expect(cashflowMid.totalExpense).toBe(cashflowBefore.totalExpense);
+
+    // 5. Trả nợ 1.500.000đ từ MB Bank cho anh Tuấn -> còn nợ 2.000.000đ, tính vào Chi trả nợ tháng
+    snap = await service.recordLinkedTransaction(snap, {
+      mode: "repay_debt",
+      amount: 1_500_000,
+      accountId: "wallet_mb",
+      commitmentId: debtCmt!.id,
+      note: "Trả anh Tuấn đợt 1",
+      occurredOn: "2026-12-14",
+    });
+
+    balances = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balances[debtCmt!.targetAccountId!]).toBe(-2_000_000);
+    expect(snap.transactions[0]?.note).toBe("Trả anh Tuấn đợt 1");
+
+    const cashflowAfter = computeMonthlyCashflow(snap.transactions, "2026-12", snap.wallets);
+    expect(cashflowAfter.debtRepayment).toBe(cashflowBefore.debtRepayment + 1_500_000);
+  });
 });

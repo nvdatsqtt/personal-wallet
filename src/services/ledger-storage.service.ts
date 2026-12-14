@@ -110,8 +110,11 @@ export function createDefaultSeedSnapshot(nowIso: string = new Date().toISOStrin
     { id: "cat_personal", name: "Cá nhân", type: "expense", icon: "sparkles", color: "#8B5CF6", isSystem: true, isArchived: false, updatedAt: nowIso },
     { id: "cat_gift", name: "Hiếu hỉ & Đóng góp", type: "expense", icon: "heart-handshake", color: "#E11D48", isSystem: true, isArchived: false, updatedAt: nowIso },
     { id: "cat_reserve", name: "Dự phòng", type: "expense", icon: "shield", color: "#0D9488", isSystem: true, isArchived: false, updatedAt: nowIso },
+    { id: "cat_lend", name: "Cho mượn", type: "expense", icon: "banknote", color: "#EA580C", isSystem: true, isArchived: false, updatedAt: nowIso },
     { id: "cat_salary", name: "Lương", type: "income", icon: "wallet", color: "#059669", isSystem: true, isArchived: false, updatedAt: nowIso },
     { id: "cat_bonus", name: "Thưởng & Phụ cấp", type: "income", icon: "trending-up", color: "#0EA5E9", isSystem: true, isArchived: false, updatedAt: nowIso },
+    { id: "cat_collect_debt", name: "Thu nợ", type: "income", icon: "banknote", color: "#059669", isSystem: true, isArchived: false, updatedAt: nowIso },
+    { id: "cat_borrow", name: "Đi vay / Mượn tiền", type: "income", icon: "credit-card", color: "#DC2626", isSystem: true, isArchived: false, updatedAt: nowIso },
     { id: "cat_other_in", name: "Thu khác", type: "income", icon: "gift", color: "#8B5CF6", isSystem: true, isArchived: false, updatedAt: nowIso },
   ];
 
@@ -1212,13 +1215,13 @@ export class LedgerStorageService {
       nextWallets = [...snapshot.wallets, debtWallet];
       resolvedTargetAccountId = newWalletId;
     } else if (!existing && input.kind === "personal_debt") {
-      // Nợ đơn thuần: luôn tạo ví nợ riêng mang dư nợ âm để theo dõi và trừ giảm khi trả nợ
+      // Nợ đơn thuần: tạo ví nợ riêng với initialBalance = 0 và ghi giao dịch đầu tiên vào lịch sử để lưu dấu ngày & ghi chú
       const newWalletId = generateId("wallet");
       const debtWallet: WalletAccount = {
         id: newWalletId,
         name: `Nợ: ${title}`.slice(0, 48),
         kind: "credit",
-        initialBalance: -amount,
+        initialBalance: 0,
         icon: "credit-card",
         color: "#DC2626",
         isDefault: false,
@@ -1228,15 +1231,39 @@ export class LedgerStorageService {
       };
       nextWallets = [...snapshot.wallets, debtWallet];
       resolvedTargetAccountId = newWalletId;
+
+      const initTx: LedgerTransaction = input.disburseFromSource
+        ? {
+            id: generateId("tx"),
+            type: "transfer",
+            amount,
+            accountId: newWalletId,
+            toAccountId: input.sourceAccountId,
+            note: (input.note?.trim() || `Vay tiền: ${title}`).slice(0, MAX_NOTE_LENGTH),
+            occurredOn: toLocalDateKey(),
+            createdAt: now,
+            updatedAt: now,
+          }
+        : {
+            id: generateId("tx"),
+            type: "adjustment",
+            amount,
+            accountId: newWalletId,
+            categoryId: "adj_minus",
+            note: (input.note?.trim() || `Ghi nhận nợ: ${title}`).slice(0, MAX_NOTE_LENGTH),
+            occurredOn: toLocalDateKey(),
+            createdAt: now,
+            updatedAt: now,
+          };
+      nextTransactions = [initTx, ...snapshot.transactions];
     } else if (!existing && input.kind === "lending") {
-      // Cho mượn: tạo ví theo dõi khoản phải thu (ngoài tổng tài sản có sẵn);
-      // nếu chọn trích tiền ngay từ ví nguồn thì ghi nhận giao dịch chuyển ví để trừ ví nguồn
+      // Cho mượn: tạo ví theo dõi khoản phải thu với initialBalance = 0 và ghi nhận giao dịch đầu tiên kèm ghi chú
       const newWalletId = generateId("wallet");
       const lendingWallet: WalletAccount = {
         id: newWalletId,
         name: `Cho mượn: ${title}`.slice(0, 48),
         kind: "bank_ewallet",
-        initialBalance: input.disburseFromSource ? 0 : amount,
+        initialBalance: 0,
         icon: "banknote",
         color: "#0284C7",
         isDefault: false,
@@ -1247,20 +1274,30 @@ export class LedgerStorageService {
       nextWallets = [...snapshot.wallets, lendingWallet];
       resolvedTargetAccountId = newWalletId;
 
-      if (input.disburseFromSource) {
-        const disburseTx: LedgerTransaction = {
-          id: generateId("tx"),
-          type: "transfer",
-          amount,
-          accountId: input.sourceAccountId,
-          toAccountId: newWalletId,
-          note: `Cho mượn: ${title}`.slice(0, MAX_NOTE_LENGTH),
-          occurredOn: toLocalDateKey(),
-          createdAt: now,
-          updatedAt: now,
-        };
-        nextTransactions = [disburseTx, ...snapshot.transactions];
-      }
+      const initTx: LedgerTransaction = input.disburseFromSource
+        ? {
+            id: generateId("tx"),
+            type: "transfer",
+            amount,
+            accountId: input.sourceAccountId,
+            toAccountId: newWalletId,
+            note: (input.note?.trim() || `Cho mượn: ${title}`).slice(0, MAX_NOTE_LENGTH),
+            occurredOn: toLocalDateKey(),
+            createdAt: now,
+            updatedAt: now,
+          }
+        : {
+            id: generateId("tx"),
+            type: "adjustment",
+            amount,
+            accountId: newWalletId,
+            categoryId: "adj_plus",
+            note: (input.note?.trim() || `Ghi nhận cho mượn: ${title}`).slice(0, MAX_NOTE_LENGTH),
+            occurredOn: toLocalDateKey(),
+            createdAt: now,
+            updatedAt: now,
+          };
+      nextTransactions = [initTx, ...snapshot.transactions];
     }
 
     if (
@@ -1353,6 +1390,7 @@ export class LedgerStorageService {
       commitmentId: string;
       customAmount?: number;
       occurredOn?: string;
+      note?: string;
     }
   ): Promise<{ snapshot: LedgerSnapshot; transaction: LedgerTransaction }> {
     const list = snapshot.commitments ?? [];
@@ -1452,6 +1490,10 @@ export class LedgerStorageService {
       throw new Error("Số tiền thanh toán vượt ngoài giới hạn hợp lệ.");
     }
 
+    if (options.note?.trim()) {
+      txNote = options.note.trim();
+    }
+
     const transaction: LedgerTransaction = {
       id: generateId("tx"),
       type: txType,
@@ -1484,6 +1526,250 @@ export class LedgerStorageService {
 
     await this.saveSnapshot(nextSnapshot);
     return { snapshot: nextSnapshot, transaction };
+  }
+
+  /**
+   * Ghi nhận giao dịch liên kết 1 bước từ hộp thoại `+` cho 5 nghiệp vụ:
+   * - `lend`: Cho mượn từ ví nguồn (tạo mới hoặc cộng dồn vào khoản cho mượn).
+   * - `collect_lending`: Thu nợ về ví nhận và trừ giảm khoản cho mượn tương ứng.
+   * - `borrow_to_wallet`: Vay tiền chuyển thẳng vào ví nhận và tăng/tạo khoản nợ.
+   * - `borrow_expense`: Mua chịu / nhờ trả hộ trực tiếp cho 1 khoản chi (ghi tăng nợ, không trừ ví cá nhân).
+   * - `repay_debt`: Trả nợ / trả góp từ ví nguồn vào đúng khoản nợ hoặc trả góp đã chọn.
+   */
+  async recordLinkedTransaction(
+    snapshot: LedgerSnapshot,
+    input: {
+      mode: "lend" | "collect_lending" | "borrow_to_wallet" | "borrow_expense" | "repay_debt";
+      amount: number;
+      accountId: string;
+      categoryId?: string;
+      commitmentId?: string;
+      newTitle?: string;
+      counterparty?: string;
+      note: string;
+      occurredOn: string;
+    }
+  ): Promise<LedgerSnapshot> {
+    const amount = Math.round(input.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_AMOUNT_VND) {
+      throw new Error("Số tiền giao dịch phải lớn hơn 0 và nằm trong giới hạn hợp lệ.");
+    }
+    if (!input.accountId && input.mode !== "borrow_expense") {
+      throw new Error("Vui lòng chọn ví giao dịch.");
+    }
+
+    const now = new Date().toISOString();
+    const list = snapshot.commitments ?? [];
+    let nextWallets = snapshot.wallets;
+    let nextCommitments = list;
+    let targetCommitment = input.commitmentId
+      ? list.find((c) => c.id === input.commitmentId && !c.deletedAt)
+      : undefined;
+
+    const ensureChildWallet = (
+      kind: "personal_debt" | "lending",
+      title: string,
+      sourceAccountId: string
+    ): RecurringCommitment => {
+      const cleanTitle = title.trim().slice(0, 80);
+      if (!cleanTitle) {
+        throw new Error(
+          kind === "lending"
+            ? "Vui lòng nhập tên người mượn hoặc khoản cho mượn."
+            : "Vui lòng nhập tên chủ nợ hoặc khoản nợ."
+        );
+      }
+      const newWalletId = generateId("wallet");
+      const childWallet: WalletAccount =
+        kind === "lending"
+          ? {
+              id: newWalletId,
+              name: `Cho mượn: ${cleanTitle}`.slice(0, 48),
+              kind: "bank_ewallet",
+              initialBalance: 0,
+              icon: "banknote",
+              color: "#0284C7",
+              isDefault: false,
+              excludeFromTotal: true,
+              isArchived: false,
+              updatedAt: now,
+            }
+          : {
+              id: newWalletId,
+              name: `Nợ: ${cleanTitle}`.slice(0, 48),
+              kind: "credit",
+              initialBalance: 0,
+              icon: "credit-card",
+              color: "#DC2626",
+              isDefault: false,
+              excludeFromTotal: false,
+              isArchived: false,
+              updatedAt: now,
+            };
+      nextWallets = [...nextWallets, childWallet];
+      const created: RecurringCommitment = {
+        id: generateId("cmt"),
+        title: cleanTitle,
+        kind,
+        amount: 0,
+        dueDay: Number(input.occurredOn.slice(8, 10)) || 1,
+        sourceAccountId,
+        targetAccountId: newWalletId,
+        note: input.counterparty?.trim().slice(0, MAX_NOTE_LENGTH) || undefined,
+        isActive: true,
+        updatedAt: now,
+      };
+      nextCommitments = [...nextCommitments, created];
+      return created;
+    };
+
+    let tx: LedgerTransaction;
+
+    if (input.mode === "lend") {
+      if (!targetCommitment) {
+        targetCommitment = ensureChildWallet(
+          "lending",
+          input.newTitle || input.counterparty || "",
+          input.accountId
+        );
+      }
+      if (!targetCommitment.targetAccountId || targetCommitment.targetAccountId === input.accountId) {
+        throw new Error("Ví cho mượn phải khác ví xuất tiền.");
+      }
+      nextCommitments = nextCommitments.map((c) =>
+        c.id === targetCommitment!.id
+          ? { ...c, amount: Math.round(c.amount + amount), updatedAt: now }
+          : c
+      );
+      tx = {
+        id: generateId("tx"),
+        type: "transfer",
+        amount,
+        accountId: input.accountId,
+        toAccountId: targetCommitment.targetAccountId,
+        note: (input.note.trim() || `Cho mượn: ${targetCommitment.title}`).slice(0, MAX_NOTE_LENGTH),
+        occurredOn: input.occurredOn,
+        createdAt: now,
+        updatedAt: now,
+      };
+    } else if (input.mode === "collect_lending") {
+      if (!targetCommitment || !targetCommitment.targetAccountId) {
+        throw new Error("Vui lòng chọn khoản cho mượn cần thu nợ.");
+      }
+      if (targetCommitment.targetAccountId === input.accountId) {
+        throw new Error("Ví nhận tiền phải khác sổ theo dõi khoản cho mượn.");
+      }
+      tx = {
+        id: generateId("tx"),
+        type: "transfer",
+        amount,
+        accountId: targetCommitment.targetAccountId,
+        toAccountId: input.accountId,
+        note: (input.note.trim() || `Nhận trả nợ: ${targetCommitment.title}`).slice(0, MAX_NOTE_LENGTH),
+        occurredOn: input.occurredOn,
+        createdAt: now,
+        updatedAt: now,
+      };
+    } else if (input.mode === "borrow_to_wallet") {
+      if (!targetCommitment) {
+        targetCommitment = ensureChildWallet(
+          "personal_debt",
+          input.newTitle || input.counterparty || "",
+          input.accountId
+        );
+      }
+      if (!targetCommitment.targetAccountId || targetCommitment.targetAccountId === input.accountId) {
+        throw new Error("Ví nhận tiền vay phải khác sổ theo dõi nợ.");
+      }
+      nextCommitments = nextCommitments.map((c) =>
+        c.id === targetCommitment!.id
+          ? { ...c, amount: Math.round(c.amount + amount), updatedAt: now }
+          : c
+      );
+      tx = {
+        id: generateId("tx"),
+        type: "transfer",
+        amount,
+        accountId: targetCommitment.targetAccountId,
+        toAccountId: input.accountId,
+        note: (input.note.trim() || `Vay tiền: ${targetCommitment.title}`).slice(0, MAX_NOTE_LENGTH),
+        occurredOn: input.occurredOn,
+        createdAt: now,
+        updatedAt: now,
+      };
+    } else if (input.mode === "borrow_expense") {
+      const defaultSrc =
+        nextWallets.find((w) => !w.deletedAt && w.isDefault)?.id ??
+        nextWallets.find((w) => !w.deletedAt)?.id ??
+        "";
+      if (!targetCommitment) {
+        targetCommitment = ensureChildWallet(
+          "personal_debt",
+          input.newTitle || input.counterparty || "",
+          defaultSrc
+        );
+      }
+      if (!targetCommitment.targetAccountId) {
+        throw new Error("Khoản nợ thiếu sổ theo dõi dư nợ.");
+      }
+      nextCommitments = nextCommitments.map((c) =>
+        c.id === targetCommitment!.id
+          ? { ...c, amount: Math.round(c.amount + amount), updatedAt: now }
+          : c
+      );
+      tx = {
+        id: generateId("tx"),
+        type: "expense",
+        amount,
+        accountId: targetCommitment.targetAccountId,
+        categoryId: input.categoryId,
+        note: (input.note.trim() || `Ghi nợ: ${targetCommitment.title}`).slice(0, MAX_NOTE_LENGTH),
+        occurredOn: input.occurredOn,
+        createdAt: now,
+        updatedAt: now,
+      };
+    } else {
+      // repay_debt
+      if (!targetCommitment || !targetCommitment.targetAccountId) {
+        throw new Error("Vui lòng chọn khoản nợ hoặc trả góp cần thanh toán.");
+      }
+      if (targetCommitment.targetAccountId === input.accountId) {
+        throw new Error("Ví nguồn trả nợ phải khác sổ nợ đích.");
+      }
+      const monthKey = input.occurredOn.slice(0, 7);
+      if (targetCommitment.kind === "installment") {
+        nextCommitments = nextCommitments.map((c) =>
+          c.id === targetCommitment!.id
+            ? {
+                ...c,
+                paidTerms: (c.paidTerms ?? 0) + 1,
+                lastPaidMonth: monthKey,
+                updatedAt: now,
+              }
+            : c
+        );
+      }
+      tx = {
+        id: generateId("tx"),
+        type: "transfer",
+        amount,
+        accountId: input.accountId,
+        toAccountId: targetCommitment.targetAccountId,
+        note: (input.note.trim() || `Trả nợ: ${targetCommitment.title}`).slice(0, MAX_NOTE_LENGTH),
+        occurredOn: input.occurredOn,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    const nextSnapshot: LedgerSnapshot = {
+      ...snapshot,
+      wallets: nextWallets,
+      transactions: [tx, ...snapshot.transactions],
+      commitments: nextCommitments,
+    };
+    await this.saveSnapshot(nextSnapshot);
+    return nextSnapshot;
   }
 
   /**

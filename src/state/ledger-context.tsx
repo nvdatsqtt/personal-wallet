@@ -131,6 +131,18 @@ export interface LedgerContextValue {
     commitmentId: string;
     customAmount?: number;
     occurredOn?: string;
+    note?: string;
+  }) => Promise<void>;
+  recordLinkedTransaction: (input: {
+    mode: "lend" | "collect_lending" | "borrow_to_wallet" | "borrow_expense" | "repay_debt";
+    amount: number;
+    accountId: string;
+    categoryId?: string;
+    commitmentId?: string;
+    newTitle?: string;
+    counterparty?: string;
+    note: string;
+    occurredOn: string;
   }) => Promise<void>;
   resetCommitmentStatus: (commitmentId: string) => Promise<void>;
   updateCloudSettings: (patch: Partial<AppCloudSettings>) => Promise<void>;
@@ -452,6 +464,7 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       commitmentId: string;
       customAmount?: number;
       occurredOn?: string;
+      note?: string;
     }) => {
       const { snapshot: next, transaction } = await storage.settleCommitment(
         snapshot,
@@ -459,6 +472,25 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       );
       setSnapshot(next);
       showToast(`Đã hạch toán: ${transaction.note}`);
+    },
+    [showToast, snapshot, storage]
+  );
+
+  const recordLinkedTransaction = useCallback(
+    async (input: {
+      mode: "lend" | "collect_lending" | "borrow_to_wallet" | "borrow_expense" | "repay_debt";
+      amount: number;
+      accountId: string;
+      categoryId?: string;
+      commitmentId?: string;
+      newTitle?: string;
+      counterparty?: string;
+      note: string;
+      occurredOn: string;
+    }) => {
+      const next = await storage.recordLinkedTransaction(snapshot, input);
+      setSnapshot(next);
+      showToast("Đã ghi nhận giao dịch và cập nhật sổ nợ/cho mượn.");
     },
     [showToast, snapshot, storage]
   );
@@ -649,6 +681,7 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       saveCommitment,
       deleteCommitment,
       payCommitment,
+      recordLinkedTransaction,
       resetCommitmentStatus,
       updateCloudSettings,
       syncNowWithTurso,
@@ -689,6 +722,7 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       saveCommitment,
       deleteCommitment,
       payCommitment,
+      recordLinkedTransaction,
       resetCommitmentStatus,
       updateCloudSettings,
       syncNowWithTurso,

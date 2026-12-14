@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Sparkles, Trash2, X } from "lucide-react";
 import type { TransactionType } from "../../../shared/ledger.types";
-import { parseQuickTransactionText } from "../../services/quick-parser.service";
+import {
+  parseQuickTransactionText,
+  stripVietnameseAccents,
+} from "../../services/quick-parser.service";
 import { useLedger } from "../../state/ledger-context";
 import { formatVnd, toLocalDateKey } from "../../utils/currency";
 import { CategoryIcon } from "../common/CategoryIcon";
@@ -23,7 +26,9 @@ export const TransactionComposerModal: React.FC = () => {
     editingTransaction,
     closeComposer,
     snapshot,
+    walletBalances,
     saveTransaction,
+    recordLinkedTransaction,
     deleteTransaction,
   } = useLedger();
 
@@ -44,7 +49,60 @@ export const TransactionComposerModal: React.FC = () => {
   const [categoryId, setCategoryId] = useState("");
   const [note, setNote] = useState("");
   const [occurredOn, setOccurredOn] = useState(() => toLocalDateKey());
+  const [linkedCommitmentId, setLinkedCommitmentId] = useState<string>("");
+  const [linkedNewTitle, setLinkedNewTitle] = useState("");
+  const [linkedCounterparty, setLinkedCounterparty] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  const selectedCategory = useMemo(
+    () => snapshot.categories.find((c) => c.id === categoryId),
+    [categoryId, snapshot.categories]
+  );
+  const selectedCategoryNorm = useMemo(
+    () => stripVietnameseAccents(selectedCategory?.name || ""),
+    [selectedCategory]
+  );
+
+  const isLendCategory =
+    type === "expense" &&
+    (categoryId === "cat_lend" ||
+      selectedCategoryNorm.includes("cho muon") ||
+      selectedCategoryNorm.includes("cho vay"));
+  const isCollectDebtCategory =
+    type === "income" &&
+    (categoryId === "cat_collect_debt" ||
+      selectedCategoryNorm.includes("thu no") ||
+      selectedCategoryNorm.includes("thu hoi"));
+  const isBorrowCategory =
+    type === "income" &&
+    (categoryId === "cat_borrow" ||
+      selectedCategoryNorm.includes("di vay") ||
+      selectedCategoryNorm.includes("vay tien") ||
+      selectedCategoryNorm.includes("muon tien"));
+  const isBorrowExpense =
+    type === "expense" && !isLendCategory && accountId === "__borrow_expense__";
+
+  const activeLendingCommitments = useMemo(
+    () =>
+      (snapshot.commitments ?? []).filter(
+        (c) => !c.deletedAt && c.isActive && c.kind === "lending"
+      ),
+    [snapshot.commitments]
+  );
+  const activeDebtCommitments = useMemo(
+    () =>
+      (snapshot.commitments ?? []).filter(
+        (c) =>
+          !c.deletedAt &&
+          c.isActive &&
+          (c.kind === "personal_debt" || c.kind === "installment")
+      ),
+    [snapshot.commitments]
+  );
+  const activePersonalDebts = useMemo(
+    () => activeDebtCommitments.filter((c) => c.kind === "personal_debt"),
+    [activeDebtCommitments]
+  );
 
   const availableCategories = useMemo(
     () =>
@@ -84,6 +142,9 @@ export const TransactionComposerModal: React.FC = () => {
     setCategoryId(firstExpenseCat?.id || "");
     setNote("");
     setOccurredOn(toLocalDateKey());
+    setLinkedCommitmentId("");
+    setLinkedNewTitle("");
+    setLinkedCounterparty("");
   }, [activeWallets, composerOpen, defaultWallet, editingTransaction, snapshot.categories]);
 
   // Tự đồng bộ danh mục hợp lệ khi người dùng chuyển giữa Chi tiêu và Thu nhập
@@ -141,6 +202,90 @@ export const TransactionComposerModal: React.FC = () => {
     event.preventDefault();
     setError(null);
     try {
+      if (!editingTransaction) {
+        if (isLendCategory) {
+          const resolvedId =
+            linkedCommitmentId === "__new__"
+              ? undefined
+              : linkedCommitmentId || activeLendingCommitments[0]?.id;
+          await recordLinkedTransaction({
+            mode: "lend",
+            amount: numericAmount,
+            accountId,
+            commitmentId: resolvedId,
+            newTitle: linkedNewTitle,
+            counterparty: linkedCounterparty,
+            note,
+            occurredOn,
+          });
+          closeComposer();
+          return;
+        }
+        if (isCollectDebtCategory) {
+          const fallbackLendId =
+            linkedCommitmentId || activeLendingCommitments[0]?.id || "";
+          await recordLinkedTransaction({
+            mode: "collect_lending",
+            amount: numericAmount,
+            accountId,
+            commitmentId: fallbackLendId,
+            note,
+            occurredOn,
+          });
+          closeComposer();
+          return;
+        }
+        if (isBorrowCategory) {
+          const resolvedId =
+            linkedCommitmentId === "__new__"
+              ? undefined
+              : linkedCommitmentId || activePersonalDebts[0]?.id;
+          await recordLinkedTransaction({
+            mode: "borrow_to_wallet",
+            amount: numericAmount,
+            accountId,
+            commitmentId: resolvedId,
+            newTitle: linkedNewTitle,
+            counterparty: linkedCounterparty,
+            note,
+            occurredOn,
+          });
+          closeComposer();
+          return;
+        }
+        if (isBorrowExpense) {
+          const resolvedId =
+            linkedCommitmentId === "__new__"
+              ? undefined
+              : linkedCommitmentId || activePersonalDebts[0]?.id;
+          await recordLinkedTransaction({
+            mode: "borrow_expense",
+            amount: numericAmount,
+            accountId: "",
+            categoryId,
+            commitmentId: resolvedId,
+            newTitle: linkedNewTitle,
+            counterparty: linkedCounterparty,
+            note,
+            occurredOn,
+          });
+          closeComposer();
+          return;
+        }
+        if (type === "transfer" && linkedCommitmentId) {
+          await recordLinkedTransaction({
+            mode: "repay_debt",
+            amount: numericAmount,
+            accountId,
+            commitmentId: linkedCommitmentId,
+            note,
+            occurredOn,
+          });
+          closeComposer();
+          return;
+        }
+      }
+
       await saveTransaction({
         id: editingTransaction?.id,
         type,
@@ -355,6 +500,11 @@ export const TransactionComposerModal: React.FC = () => {
                     {w.isDefault ? " (Mặc định)" : ""}
                   </option>
                 ))}
+                {!editingTransaction && type === "expense" && !isLendCategory && (
+                  <option value="__borrow_expense__">
+                    Ghi nợ (Chủ nợ trả hộ / mua chịu)
+                  </option>
+                )}
               </select>
             </div>
 
@@ -382,6 +532,144 @@ export const TransactionComposerModal: React.FC = () => {
             )}
           </div>
 
+          {/* Progressive Disclosure: Thẻ liên kết 1 bước cho Cho mượn / Thu nợ / Đi vay / Ghi nợ / Trả nợ */}
+          {!editingTransaction &&
+            (isLendCategory ||
+              isCollectDebtCategory ||
+              isBorrowCategory ||
+              isBorrowExpense ||
+              (type === "transfer" && activeDebtCommitments.length > 0)) && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3 space-y-2.5">
+                <p className="text-[12px] font-bold text-slate-800">
+                  {isLendCategory
+                    ? "Khoản cho mượn & Người mượn"
+                    : isCollectDebtCategory
+                      ? "Cấn trừ vào khoản cho mượn"
+                      : isBorrowCategory
+                        ? "Khoản nợ & Chủ nợ"
+                        : isBorrowExpense
+                          ? "Ghi nhận nợ cho Chủ nợ"
+                          : "Gắn khoản nợ / trả góp cần trả (tùy chọn)"}
+                </p>
+
+                {isCollectDebtCategory ? (
+                  activeLendingCommitments.length > 0 ? (
+                    <select
+                      aria-label="Chọn khoản cho mượn được cấn trừ"
+                      value={linkedCommitmentId || activeLendingCommitments[0]?.id || ""}
+                      onChange={(e) => setLinkedCommitmentId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium text-slate-800"
+                    >
+                      {activeLendingCommitments.map((c) => {
+                        const bal = c.targetAccountId
+                          ? Math.max(0, walletBalances[c.targetAccountId] ?? c.amount)
+                          : c.amount;
+                        return (
+                          <option key={c.id} value={c.id}>
+                            {c.title} (Còn {formatVnd(bal)})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  ) : (
+                    <p className="text-[11px] text-rose-600">
+                      Chưa có khoản cho mượn nào đang mở. Hãy tạo khoản Cho mượn trước.
+                    </p>
+                  )
+                ) : type === "transfer" ? (
+                  <select
+                    aria-label="Chọn khoản nợ cần trả"
+                    value={linkedCommitmentId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setLinkedCommitmentId(nextId);
+                      const matched = activeDebtCommitments.find((c) => c.id === nextId);
+                      if (matched?.targetAccountId) {
+                        setToAccountId(matched.targetAccountId);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium text-slate-800"
+                  >
+                    <option value="">-- Chuyển ví thông thường --</option>
+                    {activeDebtCommitments.map((c) => {
+                      const bal = c.targetAccountId
+                        ? Math.abs(Math.min(0, walletBalances[c.targetAccountId] ?? 0))
+                        : c.amount;
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.title} (Còn {formatVnd(bal)})
+                        </option>
+                      );
+                    })}
+                  </select>
+                ) : (
+                  <>
+                    <select
+                      aria-label="Chọn hoặc tạo mới khoản liên kết"
+                      value={
+                        linkedCommitmentId ||
+                        ((isLendCategory
+                          ? activeLendingCommitments.length
+                          : activePersonalDebts.length) === 0
+                          ? "__new__"
+                          : (isLendCategory
+                              ? activeLendingCommitments[0]?.id
+                              : activePersonalDebts[0]?.id) || "__new__")
+                      }
+                      onChange={(e) => setLinkedCommitmentId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium text-slate-800"
+                    >
+                      {(isLendCategory
+                        ? activeLendingCommitments
+                        : activePersonalDebts
+                      ).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.title}
+                          {c.note ? ` · ${c.note}` : ""}
+                        </option>
+                      ))}
+                      <option value="__new__">
+                        {isLendCategory
+                          ? "+ Tạo khoản cho mượn mới..."
+                          : "+ Tạo khoản nợ / chủ nợ mới..."}
+                      </option>
+                    </select>
+
+                    {(linkedCommitmentId === "__new__" ||
+                      (!linkedCommitmentId &&
+                        (isLendCategory
+                          ? activeLendingCommitments.length === 0
+                          : activePersonalDebts.length === 0))) && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          aria-label="Tên khoản mới"
+                          value={linkedNewTitle}
+                          onChange={(e) => setLinkedNewTitle(e.target.value)}
+                          placeholder={
+                            isLendCategory
+                              ? "Tên khoản (vd: Hùng mượn)"
+                              : "Tên khoản (vd: Vay anh A)"
+                          }
+                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-[12px]"
+                        />
+                        <input
+                          type="text"
+                          aria-label="Tên chủ nợ hoặc người mượn"
+                          value={linkedCounterparty}
+                          onChange={(e) => setLinkedCounterparty(e.target.value)}
+                          placeholder={
+                            isLendCategory ? "Người mượn" : "Chủ nợ"
+                          }
+                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-[12px]"
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
           {/* Ghi chú & Ngày phát sinh */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
@@ -396,7 +684,15 @@ export const TransactionComposerModal: React.FC = () => {
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Ví dụ: Cơm trưa, Cafe..."
+                placeholder={
+                  isLendCategory
+                    ? "Ghi chú lần cho mượn..."
+                    : isCollectDebtCategory
+                      ? "Ghi chú lần thu nợ..."
+                      : isBorrowCategory || isBorrowExpense
+                        ? "Ghi chú lần vay / ghi nợ..."
+                        : "Ví dụ: Cơm trưa, Cafe..."
+                }
                 maxLength={200}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[13px] text-slate-900 focus:border-[#059669] focus:bg-white focus:outline-none"
               />

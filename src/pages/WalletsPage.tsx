@@ -2,6 +2,8 @@ import React, { useMemo, useState } from "react";
 import {
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   EyeOff,
   Pencil,
   Pin,
@@ -121,16 +123,26 @@ export const WalletsPage: React.FC = () => {
   const [cmtPaidTerms, setCmtPaidTerms] = useState("0");
   const [cmtAutoCreateWallet, setCmtAutoCreateWallet] = useState(true);
   const [cmtDisburseFromSource, setCmtDisburseFromSource] = useState(false);
+  const [cmtNote, setCmtNote] = useState("");
   const [cmtError, setCmtError] = useState<string | null>(null);
+
+  // Tab phân loại gọn trong mục Cam kết / Nợ / Cho mượn & trạng thái đóng/mở lịch sử từng khoản
+  const [trackingTab, setTrackingTab] = useState<"recurring" | "debt" | "lending">(
+    "recurring"
+  );
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
   // Trạng thái trả nợ nhanh trực tiếp trên thẻ Ví trả sau
   const [payLaterWalletId, setPayLaterWalletId] = useState<string | null>(null);
   const [payLaterAmount, setPayLaterAmount] = useState("");
   const [payLaterSourceId, setPayLaterSourceId] = useState("");
 
-  // Trạng thái trả số tiền tùy chỉnh cho 1 khoản trả góp / trả sau
+  // Trạng thái trả/thu số tiền tùy chỉnh kèm ghi chú cho 1 khoản
   const [customPayId, setCustomPayId] = useState<string | null>(null);
   const [customPayAmount, setCustomPayAmount] = useState("");
+  const [customPayNote, setCustomPayNote] = useState("");
 
   const activeWallets = useMemo(
     () => snapshot.wallets.filter((w) => !w.deletedAt && !w.isArchived),
@@ -206,6 +218,7 @@ export const WalletsPage: React.FC = () => {
     setCmtPaidTerms("0");
     setCmtAutoCreateWallet(true);
     setCmtDisburseFromSource(false);
+    setCmtNote("");
     setCmtError(null);
     setShowCommitmentForm(true);
   };
@@ -223,6 +236,7 @@ export const WalletsPage: React.FC = () => {
     setCmtPaidTerms(String(c.paidTerms ?? 0));
     setCmtAutoCreateWallet(false);
     setCmtDisburseFromSource(false);
+    setCmtNote(c.note || "");
     setCmtError(null);
     setShowCommitmentForm(true);
   };
@@ -256,7 +270,8 @@ export const WalletsPage: React.FC = () => {
             ? cmtAutoCreateWallet
             : false,
         disburseFromSource:
-          cmtKind === "lending" && !editingCommitmentId
+          (cmtKind === "lending" || cmtKind === "personal_debt") &&
+          !editingCommitmentId
             ? cmtDisburseFromSource
             : false,
         categoryId:
@@ -265,6 +280,7 @@ export const WalletsPage: React.FC = () => {
             : undefined,
         totalTerms: cmtKind === "installment" ? parsedTotalTerms : undefined,
         paidTerms: cmtKind === "installment" ? parsedPaidTerms : undefined,
+        note: cmtNote.trim() || undefined,
       });
       setShowCommitmentForm(false);
       setEditingCommitmentId(undefined);
@@ -296,9 +312,14 @@ export const WalletsPage: React.FC = () => {
       return;
     }
     try {
-      await payCommitment({ commitmentId, customAmount: numeric });
+      await payCommitment({
+        commitmentId,
+        customAmount: numeric,
+        note: customPayNote.trim() || undefined,
+      });
       setCustomPayId(null);
       setCustomPayAmount("");
+      setCustomPayNote("");
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : "Không thể thực hiện thanh toán."
@@ -689,17 +710,35 @@ export const WalletsPage: React.FC = () => {
               )}
             </div>
 
-            {cmtKind === "lending" && !editingCommitmentId && (
-              <label className="flex items-center gap-2 text-[12px] text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={cmtDisburseFromSource}
-                  onChange={(e) => setCmtDisburseFromSource(e.target.checked)}
-                  className="rounded border-slate-300 text-[#059669] focus:ring-[#059669]"
-                />
-                Trích tiền ngay từ ví nhận (ghi nhận chuyển tiền cho mượn)
-              </label>
-            )}
+            {(cmtKind === "lending" || cmtKind === "personal_debt") &&
+              !editingCommitmentId && (
+                <label className="flex items-center gap-2 text-[12px] text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cmtDisburseFromSource}
+                    onChange={(e) => setCmtDisburseFromSource(e.target.checked)}
+                    className="rounded border-slate-300 text-[#059669] focus:ring-[#059669]"
+                  />
+                  {cmtKind === "lending"
+                    ? "Trích tiền ngay từ ví nhận (ghi nhận chuyển tiền cho mượn)"
+                    : "Nhận tiền vay ngay vào ví đã chọn"}
+                </label>
+              )}
+
+            <input
+              type="text"
+              aria-label="Chủ nợ, người mượn hoặc ghi chú"
+              value={cmtNote}
+              onChange={(e) => setCmtNote(e.target.value)}
+              placeholder={
+                cmtKind === "personal_debt"
+                  ? "Chủ nợ / Ghi chú (vd: Anh Nam · Vay đóng học)"
+                  : cmtKind === "lending"
+                    ? "Người mượn / Ghi chú (vd: Bạn Hùng · Mượn sửa xe)"
+                    : "Ghi chú thêm (tùy chọn)"
+              }
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[12px]"
+            />
 
             {cmtKind === "installment" && (
               <div className="space-y-2.5">
@@ -765,9 +804,81 @@ export const WalletsPage: React.FC = () => {
           </form>
         )}
 
-        {commitmentDueItems.length > 0 ? (
+        {/* Segmented Pill 3 tab: Định kỳ & Trả góp | Nợ phải trả | Cho mượn */}
+        <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1">
+          {(
+            [
+              {
+                key: "recurring" as const,
+                label: "Định kỳ & Góp",
+                count: commitmentDueItems.filter(
+                  (i) =>
+                    i.commitment.kind === "fixed_expense" ||
+                    i.commitment.kind === "installment" ||
+                    i.commitment.kind === "revolving_credit"
+                ).length,
+              },
+              {
+                key: "debt" as const,
+                label: "Nợ phải trả",
+                count: commitmentDueItems.filter(
+                  (i) => i.commitment.kind === "personal_debt"
+                ).length,
+              },
+              {
+                key: "lending" as const,
+                label: "Cho mượn",
+                count: commitmentDueItems.filter(
+                  (i) => i.commitment.kind === "lending"
+                ).length,
+              },
+            ]
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setTrackingTab(tab.key)}
+              className={`rounded-xl py-1.5 px-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                trackingTab === tab.key
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              {tab.label} ({tab.count})
+            </button>
+          ))}
+        </div>
+
+        {(() => {
+          const filteredItems = commitmentDueItems.filter((item) => {
+            if (trackingTab === "debt") {
+              return item.commitment.kind === "personal_debt";
+            }
+            if (trackingTab === "lending") {
+              return item.commitment.kind === "lending";
+            }
+            return (
+              item.commitment.kind === "fixed_expense" ||
+              item.commitment.kind === "installment" ||
+              item.commitment.kind === "revolving_credit"
+            );
+          });
+
+          if (filteredItems.length === 0) {
+            return (
+              <div className="rounded-2xl bg-white border border-dashed border-slate-300 px-4 py-4 text-center text-[12px] text-slate-500">
+                {trackingTab === "debt"
+                  ? "Chưa có khoản nợ phải trả nào. Bấm Thêm khoản hoặc nút + để ghi nhận."
+                  : trackingTab === "lending"
+                    ? "Chưa có khoản cho mượn nào. Bấm Thêm khoản hoặc nút + để ghi nhận."
+                    : "Chưa có khoản trả góp hoặc phí cố định nào. Bấm Thêm khoản để theo dõi kỳ hạn."}
+              </div>
+            );
+          }
+
+          return (
           <div className="space-y-2">
-            {commitmentDueItems.map((item) => {
+            {filteredItems.map((item) => {
               const { commitment } = item;
               const srcName = walletMap.get(commitment.sourceAccountId)?.name || "Ví";
               const targetName = commitment.targetAccountId
@@ -876,6 +987,11 @@ export const WalletsPage: React.FC = () => {
                           commitment.kind !== "lending" &&
                           ` · Hạn ngày ${String(item.effectiveDueDay).padStart(2, "0")}`}
                       </p>
+                      {commitment.note && (
+                        <p className="text-[11px] text-slate-600 mt-0.5 truncate">
+                          {commitment.note}
+                        </p>
+                      )}
                     </button>
 
                     <div className="text-right shrink-0">
@@ -958,6 +1074,7 @@ export const WalletsPage: React.FC = () => {
                             setCustomPayAmount(
                               item.amountDue > 0 ? String(item.amountDue) : ""
                             );
+                            setCustomPayNote("");
                           }}
                           className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
@@ -997,36 +1114,117 @@ export const WalletsPage: React.FC = () => {
                   {customPayId === commitment.id && (
                     <form
                       onSubmit={(e) => void handleCustomPaySubmit(e, commitment.id)}
-                      className="flex items-center gap-2 pt-1 border-t border-slate-100"
+                      className="space-y-2 pt-2 border-t border-slate-100"
                     >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`Số tiền chuyển khoản trả ${commitment.title}`}
+                          value={customPayAmount}
+                          onChange={(e) =>
+                            setCustomPayAmount(e.target.value.replace(/[^\d]/g, ""))
+                          }
+                          placeholder="Nhập số tiền..."
+                          className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[12px] tabular-money focus:border-[#059669] focus:bg-white focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-xl bg-sky-600 hover:bg-sky-700 px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                        >
+                          {commitment.kind === "lending" ? "Xác nhận thu" : "Chuyển trả"}
+                        </button>
+                      </div>
                       <input
                         type="text"
-                        inputMode="numeric"
-                        aria-label={`Số tiền chuyển khoản trả ${commitment.title}`}
-                        value={customPayAmount}
-                        onChange={(e) =>
-                          setCustomPayAmount(e.target.value.replace(/[^\d]/g, ""))
-                        }
-                        placeholder="Nhập số tiền chuyển trả..."
-                        className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[12px] tabular-money focus:border-[#059669] focus:bg-white focus:outline-none"
+                        aria-label={`Ghi chú lần thực hiện ${commitment.title}`}
+                        value={customPayNote}
+                        onChange={(e) => setCustomPayNote(e.target.value)}
+                        placeholder="Ghi chú lần thực hiện (vd: Trả đợt 1 qua MB...)"
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[12px] focus:border-[#059669] focus:bg-white focus:outline-none"
                       />
-                      <button
-                        type="submit"
-                        className="rounded-xl bg-sky-600 hover:bg-sky-700 px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
-                      >
-                        Chuyển trả
-                      </button>
                     </form>
                   )}
+
+                  {/* Lịch sử các lần vay/trả/thu có thể đóng mở (mặc định collapse) */}
+                  {commitment.targetAccountId && (() => {
+                    const cmtHistory = filterTransactionsForWallet(
+                      snapshot.transactions,
+                      commitment.targetAccountId
+                    );
+                    if (cmtHistory.length === 0) return null;
+                    const isExpanded = expandedHistoryIds.has(commitment.id);
+                    return (
+                      <div className="pt-1.5 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedHistoryIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(commitment.id)) {
+                                next.delete(commitment.id);
+                              } else {
+                                next.add(commitment.id);
+                              }
+                              return next;
+                            })
+                          }
+                          className="w-full flex items-center justify-between text-[11px] font-semibold text-slate-600 hover:text-slate-900 py-0.5 cursor-pointer"
+                        >
+                          <span>Lịch sử ghi chép ({cmtHistory.length} lần)</span>
+                          {isExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+
+                        {isExpanded && (
+                          <div className="mt-1.5 space-y-1">
+                            {cmtHistory.map((hTx) => {
+                              const isInflow =
+                                (hTx.type === "transfer" &&
+                                  hTx.toAccountId === commitment.targetAccountId) ||
+                                (hTx.type === "adjustment" &&
+                                  hTx.categoryId !== "adj_minus");
+                              const sign = isInflow ? "+" : "-";
+                              return (
+                                <button
+                                  key={hTx.id}
+                                  type="button"
+                                  onClick={() => openComposer(hTx)}
+                                  className="w-full flex items-center justify-between gap-2 rounded-xl bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-left cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-medium text-slate-800 truncate">
+                                      {hTx.note || "Giao dịch"}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500">
+                                      {hTx.occurredOn}
+                                    </p>
+                                  </div>
+                                  <span
+                                    className={`text-[11px] font-bold tabular-money shrink-0 ${
+                                      isInflow ? "text-[#059669]" : "text-rose-600"
+                                    }`}
+                                  >
+                                    {sign}
+                                    {formatVnd(hTx.amount)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </article>
               );
             })}
           </div>
-        ) : (
-          <div className="rounded-2xl bg-white border border-dashed border-slate-300 px-4 py-4 text-center text-[12px] text-slate-500">
-            Chưa có khoản trả góp hoặc phí cố định nào. Bấm <strong>Thêm khoản</strong> để theo dõi kỳ hạn & nhắc hạn tự động.
-          </div>
-        )}
+          );
+        })()}
       </section>
 
       {/* Nút mở biểu mẫu thêm ví mới */}
