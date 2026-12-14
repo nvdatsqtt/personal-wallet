@@ -1,5 +1,5 @@
 /** Loại giao dịch tài chính cốt lõi trong Sổ Thu Chi */
-export type TransactionType = "expense" | "income" | "transfer";
+export type TransactionType = "expense" | "income" | "transfer" | "adjustment";
 
 /** Phân loại nguồn tiền / ví thanh toán */
 export type WalletKind = "cash" | "bank_ewallet" | "credit";

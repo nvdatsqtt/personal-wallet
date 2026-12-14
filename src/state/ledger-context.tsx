@@ -82,6 +82,14 @@ export interface LedgerContextValue {
     color: string;
     isDefault: boolean;
     excludeFromTotal: boolean;
+    adjustTargetBalance?: number;
+    adjustNote?: string;
+  }) => Promise<void>;
+  adjustWalletBalance: (input: {
+    walletId: string;
+    targetBalance: number;
+    note?: string;
+    occurredOn?: string;
   }) => Promise<void>;
   deleteWallet: (walletId: string) => Promise<void>;
   addCategory: (input: {
@@ -109,6 +117,7 @@ export interface LedgerContextValue {
     sourceAccountId: string;
     targetAccountId?: string;
     autoCreateDebtWallet?: boolean;
+    initialDebtAmount?: number;
     categoryId?: string;
     totalTerms?: number;
     paidTerms?: number;
@@ -315,10 +324,26 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       color: string;
       isDefault: boolean;
       excludeFromTotal: boolean;
+      adjustTargetBalance?: number;
+      adjustNote?: string;
     }) => {
       const next = await storage.upsertWallet(snapshot, input);
       setSnapshot(next);
       showToast(input.id ? "Đã cập nhật ví." : "Đã thêm ví mới.");
+    },
+    [showToast, snapshot, storage]
+  );
+
+  const adjustWalletBalance = useCallback(
+    async (input: {
+      walletId: string;
+      targetBalance: number;
+      note?: string;
+      occurredOn?: string;
+    }) => {
+      const next = await storage.adjustWalletBalance(snapshot, input);
+      setSnapshot(next);
+      showToast("Đã điều chỉnh số dư ví và lưu vào lịch sử.");
     },
     [showToast, snapshot, storage]
   );
@@ -396,6 +421,7 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       sourceAccountId: string;
       targetAccountId?: string;
       autoCreateDebtWallet?: boolean;
+      initialDebtAmount?: number;
       categoryId?: string;
       totalTerms?: number;
       paidTerms?: number;
@@ -611,6 +637,7 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       saveTransaction,
       deleteTransaction,
       saveWallet,
+      adjustWalletBalance,
       deleteWallet,
       addCategory,
       saveCategory,
@@ -650,6 +677,7 @@ export const LedgerProvider: React.FC<LedgerProviderProps> = ({
       saveTransaction,
       deleteTransaction,
       saveWallet,
+      adjustWalletBalance,
       deleteWallet,
       addCategory,
       saveCategory,

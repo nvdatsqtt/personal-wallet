@@ -20,7 +20,7 @@ import { CategoryIcon } from "../components/common/CategoryIcon";
 import { TransactionDrilldownModal } from "../components/transactions/TransactionDrilldownModal";
 import { filterTransactionsForWallet } from "../services/ledger-storage.service";
 import { useLedger } from "../state/ledger-context";
-import { formatVnd } from "../utils/currency";
+import { formatVnd, toLocalDateKey } from "../utils/currency";
 
 const WALLET_ICON_OPTIONS = [
   "landmark",
@@ -47,7 +47,7 @@ const WALLET_COLOR_OPTIONS = [
 const WALLET_GROUPS: Array<{ kind: WalletKind; title: string }> = [
   { kind: "cash", title: "Tiền mặt" },
   { kind: "bank_ewallet", title: "Ngân hàng & Ví điện tử" },
-  { kind: "credit", title: "Tín dụng & Mua trước trả sau" },
+  { kind: "credit", title: "Ví trả sau (Gộp theo nền tảng)" },
 ];
 
 const KIND_LABELS: Record<CommitmentKind, string> = {
@@ -69,6 +69,7 @@ export const WalletsPage: React.FC = () => {
     netWorth,
     commitmentDueItems,
     openComposer,
+    saveTransaction,
     saveWallet,
     deleteWallet,
     saveCommitment,
@@ -95,6 +96,7 @@ export const WalletsPage: React.FC = () => {
   const [editWalletDefault, setEditWalletDefault] = useState(false);
   const [editWalletExclude, setEditWalletExclude] = useState(false);
   const [adjustBalanceInput, setAdjustBalanceInput] = useState("");
+  const [adjustNoteInput, setAdjustNoteInput] = useState("");
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const [confirmDeleteWallet, setConfirmDeleteWallet] = useState(false);
 
@@ -115,8 +117,15 @@ export const WalletsPage: React.FC = () => {
   const [cmtCategoryId, setCmtCategoryId] = useState("");
   const [cmtTotalTerms, setCmtTotalTerms] = useState("12");
   const [cmtPaidTerms, setCmtPaidTerms] = useState("0");
-  const [cmtAutoCreateWallet, setCmtAutoCreateWallet] = useState(false);
+  const [cmtHasTerms, setCmtHasTerms] = useState(true);
+  const [cmtInitialDebt, setCmtInitialDebt] = useState("");
+  const [cmtAutoCreateWallet, setCmtAutoCreateWallet] = useState(true);
   const [cmtError, setCmtError] = useState<string | null>(null);
+
+  // Trạng thái trả nợ nhanh trực tiếp trên thẻ Ví trả sau
+  const [payLaterWalletId, setPayLaterWalletId] = useState<string | null>(null);
+  const [payLaterAmount, setPayLaterAmount] = useState("");
+  const [payLaterSourceId, setPayLaterSourceId] = useState("");
 
   // Trạng thái trả số tiền tùy chỉnh cho 1 khoản trả góp / trả sau
   const [customPayId, setCustomPayId] = useState<string | null>(null);
@@ -150,6 +159,22 @@ export const WalletsPage: React.FC = () => {
     [activeWallets, defaultSourceWalletId]
   );
 
+  const installmentDebtWalletIds = useMemo(
+    () =>
+      new Set(
+        (snapshot.commitments ?? [])
+          .filter(
+            (c) =>
+              !c.deletedAt &&
+              c.isActive &&
+              c.kind === "installment" &&
+              Boolean(c.targetAccountId)
+          )
+          .map((c) => c.targetAccountId as string)
+      ),
+    [snapshot.commitments]
+  );
+
   const unpaidMonthlyTotal = useMemo(
     () =>
       commitmentDueItems
@@ -169,7 +194,9 @@ export const WalletsPage: React.FC = () => {
     setCmtCategoryId(expenseCategories[0]?.id ?? "");
     setCmtTotalTerms("12");
     setCmtPaidTerms("0");
-    setCmtAutoCreateWallet(false);
+    setCmtHasTerms(true);
+    setCmtInitialDebt("");
+    setCmtAutoCreateWallet(true);
     setCmtError(null);
     setShowCommitmentForm(true);
   };
@@ -183,8 +210,11 @@ export const WalletsPage: React.FC = () => {
     setCmtSourceId(c.sourceAccountId || defaultSourceWalletId);
     setCmtTargetId(c.targetAccountId || defaultCreditWalletId);
     setCmtCategoryId(c.categoryId || expenseCategories[0]?.id || "");
+    const hasTerms = Boolean(c.totalTerms && c.totalTerms > 0);
+    setCmtHasTerms(hasTerms);
     setCmtTotalTerms(String(c.totalTerms ?? 12));
     setCmtPaidTerms(String(c.paidTerms ?? 0));
+    setCmtInitialDebt("");
     setCmtAutoCreateWallet(false);
     setCmtError(null);
     setShowCommitmentForm(true);
@@ -194,30 +224,45 @@ export const WalletsPage: React.FC = () => {
     event.preventDefault();
     setCmtError(null);
     const parsedAmount = Number(cmtAmount.replace(/[^\d]/g, "")) || 0;
+    const parsedInitialDebt = Number(cmtInitialDebt.replace(/[^\d]/g, "")) || 0;
     const parsedDueDay = Number(cmtDueDay.replace(/[^\d]/g, "")) || 1;
     const parsedTotalTerms = Number(cmtTotalTerms.replace(/[^\d]/g, "")) || 0;
     const parsedPaidTerms = Number(cmtPaidTerms.replace(/[^\d]/g, "")) || 0;
+    const isInstallmentWithTerms = cmtKind === "installment" && cmtHasTerms;
+    const isInstallmentStandaloneDebt = cmtKind === "installment" && !cmtHasTerms;
 
     try {
       await saveCommitment({
         id: editingCommitmentId,
         title: cmtTitle,
         kind: cmtKind,
-        amount: cmtKind === "revolving_credit" ? 0 : parsedAmount,
+        amount:
+          cmtKind === "revolving_credit" || isInstallmentStandaloneDebt
+            ? 0
+            : parsedAmount,
         dueDay: parsedDueDay,
         sourceAccountId: cmtSourceId || defaultSourceWalletId,
         targetAccountId:
-          cmtKind === "fixed_expense" || (cmtKind === "installment" && cmtAutoCreateWallet && !editingCommitmentId)
+          cmtKind === "fixed_expense" ||
+          (cmtKind === "installment" &&
+            (cmtAutoCreateWallet || isInstallmentStandaloneDebt) &&
+            !editingCommitmentId)
             ? undefined
             : cmtTargetId || defaultCreditWalletId,
         autoCreateDebtWallet:
-          cmtKind === "installment" && !editingCommitmentId ? cmtAutoCreateWallet : false,
+          cmtKind === "installment" && !editingCommitmentId
+            ? cmtAutoCreateWallet || isInstallmentStandaloneDebt
+            : false,
+        initialDebtAmount:
+          isInstallmentStandaloneDebt && !editingCommitmentId
+            ? parsedInitialDebt
+            : undefined,
         categoryId:
           cmtKind === "fixed_expense"
             ? cmtCategoryId || expenseCategories[0]?.id
             : undefined,
-        totalTerms: cmtKind === "installment" ? parsedTotalTerms : undefined,
-        paidTerms: cmtKind === "installment" ? parsedPaidTerms : undefined,
+        totalTerms: isInstallmentWithTerms ? parsedTotalTerms : undefined,
+        paidTerms: isInstallmentWithTerms ? parsedPaidTerms : undefined,
       });
       setShowCommitmentForm(false);
       setEditingCommitmentId(undefined);
@@ -302,8 +347,40 @@ export const WalletsPage: React.FC = () => {
     setEditWalletDefault(wallet.isDefault);
     setEditWalletExclude(wallet.excludeFromTotal);
     setAdjustBalanceInput(String(Math.round(current)));
+    setAdjustNoteInput("");
     setAdjustError(null);
     setConfirmDeleteWallet(false);
+  };
+
+  const handlePayLaterQuickSubmit = async (
+    event: React.FormEvent,
+    targetWallet: WalletAccount
+  ) => {
+    event.preventDefault();
+    const numeric = Number(payLaterAmount.replace(/[^\d]/g, "")) || 0;
+    const srcId = payLaterSourceId || defaultSourceWalletId;
+    if (numeric <= 0) {
+      showToast("Vui lòng nhập số tiền trả nợ hợp lệ.");
+      return;
+    }
+    if (!srcId || srcId === targetWallet.id) {
+      showToast("Vui lòng chọn ví nguồn thanh toán khác ví trả sau.");
+      return;
+    }
+    try {
+      await saveTransaction({
+        type: "transfer",
+        amount: numeric,
+        accountId: srcId,
+        toAccountId: targetWallet.id,
+        note: `Trả nợ ${targetWallet.name}`,
+        occurredOn: toLocalDateKey(),
+      });
+      setPayLaterWalletId(null);
+      setPayLaterAmount("");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể thực hiện trả nợ.");
+    }
   };
 
   const handleSaveEditedWallet = async (event: React.FormEvent) => {
@@ -323,21 +400,18 @@ export const WalletsPage: React.FC = () => {
       return;
     }
 
-    const currentBalance =
-      walletBalances[editingWallet.id] ?? editingWallet.initialBalance;
-    const delta = Math.round(targetBalance - currentBalance);
-    const nextInitialBalance = Math.round(editingWallet.initialBalance + delta);
-
     try {
       await saveWallet({
         id: editingWallet.id,
         name: editWalletName,
         kind: editWalletKind,
-        initialBalance: nextInitialBalance,
+        initialBalance: editingWallet.initialBalance,
         icon: editWalletIcon,
         color: editWalletColor,
         isDefault: editWalletDefault,
         excludeFromTotal: editWalletExclude,
+        adjustTargetBalance: targetBalance,
+        adjustNote: adjustNoteInput.trim() || undefined,
       });
       setEditingWallet(null);
     } catch (err) {
@@ -513,7 +587,7 @@ export const WalletsPage: React.FC = () => {
                 className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-[12px]"
               >
                 <option value="fixed_expense">Chi phí cố định tháng</option>
-                <option value="installment">Trả góp có kỳ hạn</option>
+                <option value="installment">Nợ & Trả góp</option>
                 <option value="revolving_credit">Trả sau (PayLater)</option>
               </select>
 
@@ -529,7 +603,7 @@ export const WalletsPage: React.FC = () => {
               />
             </div>
 
-            {cmtKind !== "revolving_credit" && (
+            {cmtKind !== "revolving_credit" && !(cmtKind === "installment" && !cmtHasTerms) && (
               <input
                 type="text"
                 inputMode="numeric"
@@ -601,35 +675,75 @@ export const WalletsPage: React.FC = () => {
 
             {cmtKind === "installment" && (
               <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-slate-500">
-                      Số kỳ đã trả
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      aria-label="Số kỳ đã trả"
-                      value={cmtPaidTerms}
-                      onChange={(e) => setCmtPaidTerms(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-slate-500">
-                      Tổng số kỳ
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      aria-label="Tổng số kỳ"
-                      value={cmtTotalTerms}
-                      onChange={(e) => setCmtTotalTerms(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
-                    />
-                  </div>
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setCmtHasTerms(true)}
+                    className={`rounded-lg py-1.5 text-[11px] font-semibold cursor-pointer ${
+                      cmtHasTerms
+                        ? "bg-white text-slate-900 shadow-sm"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    Trả góp theo kỳ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCmtHasTerms(false)}
+                    className={`rounded-lg py-1.5 text-[11px] font-semibold cursor-pointer ${
+                      !cmtHasTerms
+                        ? "bg-white text-slate-900 shadow-sm"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    Khoản nợ riêng
+                  </button>
                 </div>
-                {!editingCommitmentId && (
+
+                {cmtHasTerms ? (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-500">
+                        Số kỳ đã trả
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        aria-label="Số kỳ đã trả"
+                        value={cmtPaidTerms}
+                        onChange={(e) => setCmtPaidTerms(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-500">
+                        Tổng số kỳ
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        aria-label="Tổng số kỳ"
+                        value={cmtTotalTerms}
+                        onChange={(e) => setCmtTotalTerms(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  !editingCommitmentId && (
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label="Tổng dư nợ ban đầu (VND)"
+                      value={cmtInitialDebt}
+                      onChange={(e) => setCmtInitialDebt(e.target.value)}
+                      placeholder="Tổng dư nợ ban đầu (vd: 5000000)"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] tabular-money"
+                    />
+                  )
+                )}
+
+                {!editingCommitmentId && cmtHasTerms && (
                   <label className="flex items-center gap-2 text-[12px] text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
@@ -754,8 +868,30 @@ export const WalletsPage: React.FC = () => {
 
                     <div className="text-right shrink-0">
                       <p className="text-[14px] font-bold text-slate-900 tabular-money">
-                        {formatVnd(item.amountDue)}
+                        {item.amountDue > 0
+                          ? formatVnd(item.amountDue)
+                          : commitment.targetAccountId
+                            ? formatVnd(
+                                Math.max(
+                                  0,
+                                  -(walletBalances[commitment.targetAccountId] ?? 0)
+                                )
+                              )
+                            : formatVnd(0)}
                       </p>
+                      {commitment.kind === "installment" &&
+                        commitment.targetAccountId &&
+                        item.amountDue > 0 && (
+                          <p className="text-[10px] font-medium text-rose-600 tabular-money">
+                            Dư nợ:{" "}
+                            {formatVnd(
+                              Math.max(
+                                0,
+                                -(walletBalances[commitment.targetAccountId] ?? 0)
+                              )
+                            )}
+                          </p>
+                        )}
                     </div>
                   </div>
 
@@ -949,9 +1085,15 @@ export const WalletsPage: React.FC = () => {
         </form>
       )}
 
-      {/* Danh sách ví theo nhóm */}
+      {/* Danh sách ví theo nhóm (loại bỏ ví nợ con của các khoản trả góp đã hiển thị ở mục Nợ & Trả góp) */}
       {WALLET_GROUPS.map((group) => {
-        const items = activeWallets.filter((w) => w.kind === group.kind);
+        const items = activeWallets.filter((w) => {
+          if (w.kind !== group.kind) return false;
+          if (group.kind === "credit" && installmentDebtWalletIds.has(w.id)) {
+            return false;
+          }
+          return true;
+        });
         if (items.length === 0) return null;
 
         return (
@@ -967,8 +1109,9 @@ export const WalletsPage: React.FC = () => {
                 return (
                   <article
                     key={wallet.id}
-                    className="rounded-2xl bg-white border border-slate-200/80 p-3.5 flex items-center justify-between gap-2"
+                    className="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-2.5"
                   >
+                    <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setDrilldownWallet(wallet)}
@@ -1010,6 +1153,22 @@ export const WalletsPage: React.FC = () => {
                     </button>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      {wallet.kind === "credit" && isDebt && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayLaterWalletId((prev) =>
+                              prev === wallet.id ? null : wallet.id
+                            );
+                            setPayLaterAmount(String(Math.abs(Math.round(balance))));
+                            setPayLaterSourceId(defaultSourceWalletId);
+                          }}
+                          className="rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                        >
+                          Trả nợ
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => openEditWalletModal(wallet)}
@@ -1048,6 +1207,46 @@ export const WalletsPage: React.FC = () => {
                         <EyeOff className="w-4 h-4" />
                       </button>
                     </div>
+                    </div>
+
+                    {payLaterWalletId === wallet.id && (
+                      <form
+                        onSubmit={(e) => void handlePayLaterQuickSubmit(e, wallet)}
+                        className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100"
+                      >
+                        <select
+                          aria-label={`Ví nguồn trả ${wallet.name}`}
+                          value={payLaterSourceId || defaultSourceWalletId}
+                          onChange={(e) => setPayLaterSourceId(e.target.value)}
+                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12px]"
+                        >
+                          {activeWallets
+                            .filter((w) => w.id !== wallet.id)
+                            .map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name}
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`Số tiền trả nợ ${wallet.name}`}
+                          value={payLaterAmount}
+                          onChange={(e) =>
+                            setPayLaterAmount(e.target.value.replace(/[^\d]/g, ""))
+                          }
+                          placeholder="Số tiền trả..."
+                          className="flex-1 min-w-[110px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[12px] tabular-money focus:border-[#059669] focus:bg-white focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-xl bg-[#059669] hover:bg-[#047857] px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                        >
+                          Chuyển trả
+                        </button>
+                      </form>
+                    )}
                   </article>
                 );
               })}
@@ -1156,8 +1355,16 @@ export const WalletsPage: React.FC = () => {
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[18px] font-bold text-slate-900 tabular-money focus:border-[#059669] focus:bg-white focus:outline-none"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Chỉ cập nhật lại tài sản thực của ví, <strong>không</strong> tạo giao dịch và <strong>không</strong> tính vào tổng thu/chi tháng.
+                  Mỗi lần điều chỉnh số dư sẽ được ghi nhận vào <strong>lịch sử giao dịch</strong> và <strong>không</strong> tính vào tổng thu/chi tháng.
                 </p>
+                <input
+                  type="text"
+                  aria-label="Ghi chú điều chỉnh số dư"
+                  value={adjustNoteInput}
+                  onChange={(e) => setAdjustNoteInput(e.target.value)}
+                  placeholder="Lý do điều chỉnh (vd: Đối soát sao kê ngân hàng...)"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] focus:border-[#059669] focus:bg-white focus:outline-none"
+                />
               </div>
 
               <div className="space-y-1.5">

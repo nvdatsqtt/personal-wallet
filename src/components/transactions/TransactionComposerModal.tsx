@@ -227,27 +227,33 @@ export const TransactionComposerModal: React.FC = () => {
             </div>
           )}
 
-          {/* 3 tab loại giao dịch rõ chữ, không bao giờ cắt cụt */}
-          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1">
-            {(
-              [
-                { key: "expense", label: "Chi tiêu", active: "bg-rose-600 text-white" },
-                { key: "income", label: "Thu nhập", active: "bg-[#059669] text-white" },
-                { key: "transfer", label: "Chuyển ví", active: "bg-sky-600 text-white" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setType(tab.key)}
-                className={`rounded-xl py-2 text-[13px] font-semibold transition-colors cursor-pointer ${
-                  type === tab.key ? tab.active : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          {/* 3 tab loại giao dịch rõ chữ, hoặc thẻ thông báo nếu là bản ghi điều chỉnh số dư */}
+          {type === "adjustment" ? (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[12px] font-medium text-amber-800">
+              Bản ghi điều chỉnh số dư ví ({categoryId === "adj_minus" ? "Giảm bớt" : "Cộng thêm"}) — không tính vào tổng Thu/Chi tháng.
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1">
+              {(
+                [
+                  { key: "expense", label: "Chi tiêu", active: "bg-rose-600 text-white" },
+                  { key: "income", label: "Thu nhập", active: "bg-[#059669] text-white" },
+                  { key: "transfer", label: "Chuyển ví", active: "bg-sky-600 text-white" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setType(tab.key)}
+                  className={`rounded-xl py-2 text-[13px] font-semibold transition-colors cursor-pointer ${
+                    type === tab.key ? tab.active : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <form
@@ -287,7 +293,7 @@ export const TransactionComposerModal: React.FC = () => {
           </div>
 
           {/* Lưới chọn danh mục có màu sắc & icon riêng biệt */}
-          {type !== "transfer" && (
+          {type !== "transfer" && type !== "adjustment" && (
             <div className="space-y-1.5">
               <span className="block text-[12px] font-semibold text-slate-600">
                 Danh mục
@@ -333,7 +339,9 @@ export const TransactionComposerModal: React.FC = () => {
                   ? "Ví nhận tiền"
                   : type === "transfer"
                     ? "Từ ví"
-                    : "Ví thanh toán"}
+                    : type === "adjustment"
+                      ? "Ví điều chỉnh"
+                      : "Ví thanh toán"}
               </label>
               <select
                 id="tx-wallet-from"

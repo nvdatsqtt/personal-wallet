@@ -53,6 +53,11 @@ export function computeWalletBalancesShared(
       if (tx.toAccountId && balances[tx.toAccountId] !== undefined) {
         balances[tx.toAccountId] += amt;
       }
+    } else if (tx.type === "adjustment") {
+      // Giao dịch điều chỉnh số dư: adj_minus trừ bớt, ngược lại cộng thêm vào số dư ví
+      if (balances[tx.accountId] !== undefined) {
+        balances[tx.accountId] += tx.categoryId === "adj_minus" ? -amt : amt;
+      }
     }
   }
 

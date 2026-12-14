@@ -187,4 +187,77 @@ describe("LedgerStorageService — Kế toán Tất định & Local-First", () =
     expect(updatedCmt?.paidTerms).toBe(10);
     expect(updatedCmt?.lastPaidMonth).toBe("2026-12");
   });
+
+  it("điều chỉnh số dư ví ghi nhận lịch sử adjustment nhưng không ảnh hưởng tổng thu/chi và hỗ trợ khoản nợ riêng", async () => {
+    const adapter = createPlatformAdapter({ forceWebMode: true });
+    const service = new LedgerStorageService(adapter);
+
+    let snap = createDefaultSeedSnapshot("2026-12-07T08:00:00.000Z");
+    const cashflowBefore = computeMonthlyCashflow(
+      snap.transactions,
+      "2026-12",
+      snap.wallets
+    );
+    const balancesBefore = computeWalletBalances(snap.wallets, snap.transactions);
+    const currentMb = balancesBefore["wallet_mb"] ?? 0;
+
+    // 1. Điều chỉnh số dư MB tăng thêm 1.500.000đ qua upsertWallet
+    snap = await service.upsertWallet(snap, {
+      id: "wallet_mb",
+      name: "MB Bank",
+      kind: "bank_ewallet",
+      initialBalance: 0,
+      icon: "landmark",
+      color: "#0284C7",
+      isDefault: true,
+      excludeFromTotal: false,
+      adjustTargetBalance: currentMb + 1_500_000,
+      adjustNote: "Đối soát số dư thực tế",
+    });
+
+    const adjTx = snap.transactions.find((t) => t.type === "adjustment");
+    expect(adjTx).toBeDefined();
+    expect(adjTx?.amount).toBe(1_500_000);
+    expect(adjTx?.categoryId).toBe("adj_plus");
+    expect(adjTx?.note).toBe("Đối soát số dư thực tế");
+
+    const balancesAfterAdj = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balancesAfterAdj["wallet_mb"]).toBe(currentMb + 1_500_000);
+
+    // Kiểm tra tổng thu/chi tháng không bị biến động bởi giao dịch điều chỉnh
+    const cashflowAfter = computeMonthlyCashflow(
+      snap.transactions,
+      "2026-12",
+      snap.wallets
+    );
+    expect(cashflowAfter.totalIncome).toBe(cashflowBefore.totalIncome);
+    expect(cashflowAfter.totalExpense).toBe(cashflowBefore.totalExpense);
+
+    // 2. Tạo khoản nợ riêng không chia kỳ hạn (5.000.000đ) và trả một phần 2.000.000đ
+    snap = await service.upsertCommitment(snap, {
+      title: "Nợ anh Minh",
+      kind: "installment",
+      amount: 0,
+      dueDay: 20,
+      sourceAccountId: "wallet_mb",
+      autoCreateDebtWallet: true,
+      initialDebtAmount: 5_000_000,
+    });
+
+    const personalDebtWallet = snap.wallets.find((w) => w.name === "Nợ: Nợ anh Minh");
+    expect(personalDebtWallet).toBeDefined();
+    expect(personalDebtWallet?.initialBalance).toBe(-5_000_000);
+
+    snap = await service.upsertTransaction(snap, {
+      type: "transfer",
+      amount: 2_000_000,
+      accountId: "wallet_mb",
+      toAccountId: personalDebtWallet!.id,
+      note: "Trả bớt nợ anh Minh",
+      occurredOn: "2026-12-14",
+    });
+
+    const balancesAfterRepay = computeWalletBalances(snap.wallets, snap.transactions);
+    expect(balancesAfterRepay[personalDebtWallet!.id]).toBe(-3_000_000);
+  });
 });

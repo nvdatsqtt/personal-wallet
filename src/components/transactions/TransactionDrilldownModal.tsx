@@ -131,9 +131,14 @@ export const TransactionDrilldownModal: React.FC<
                 ? walletMap.get(tx.toAccountId)
                 : undefined;
 
+              const isAdjustment = tx.type === "adjustment";
+              const isAdjMinus = isAdjustment && tx.categoryId === "adj_minus";
               let sign = "-";
               let amountColor = "text-rose-600";
-              if (tx.type === "income") {
+              if (isAdjustment) {
+                sign = isAdjMinus ? "-" : "+";
+                amountColor = "text-amber-700";
+              } else if (tx.type === "income") {
                 sign = "+";
                 amountColor = "text-[#059669]";
               } else if (tx.type === "transfer") {
@@ -166,24 +171,41 @@ export const TransactionDrilldownModal: React.FC<
                     <span
                       className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
                       style={{
-                        backgroundColor:
-                          tx.type === "transfer" ? "#0284C7" : cat?.color || "#64748B",
+                        backgroundColor: isAdjustment
+                          ? "#D97706"
+                          : tx.type === "transfer"
+                            ? "#0284C7"
+                            : cat?.color || "#64748B",
                       }}
                     >
                       <CategoryIcon
-                        name={tx.type === "transfer" ? "transfer" : cat?.icon || "tag"}
+                        name={
+                          isAdjustment
+                            ? "wallet"
+                            : tx.type === "transfer"
+                              ? "transfer"
+                              : cat?.icon || "tag"
+                        }
                         className="w-4 h-4"
                       />
                     </span>
                     <div className="min-w-0">
                       <p className="text-[13px] font-semibold text-slate-900 truncate">
-                        {tx.note || cat?.name || (tx.type === "transfer" ? "Chuyển ví" : "Giao dịch")}
+                        {tx.note ||
+                          cat?.name ||
+                          (isAdjustment
+                            ? "Điều chỉnh số dư ví"
+                            : tx.type === "transfer"
+                              ? "Chuyển ví"
+                              : "Giao dịch")}
                       </p>
                       <p className="text-[11px] text-slate-500 truncate">
                         {tx.occurredOn} ·{" "}
-                        {tx.type === "transfer"
-                          ? `${fromWallet?.name || "Ví"} → ${toWallet?.name || "Ví"}`
-                          : `${cat?.name || "Khác"} · ${fromWallet?.name || "Ví"}`}
+                        {isAdjustment
+                          ? `Điều chỉnh số dư · ${fromWallet?.name || "Ví"}`
+                          : tx.type === "transfer"
+                            ? `${fromWallet?.name || "Ví"} → ${toWallet?.name || "Ví"}`
+                            : `${cat?.name || "Khác"} · ${fromWallet?.name || "Ví"}`}
                       </p>
                     </div>
                   </div>

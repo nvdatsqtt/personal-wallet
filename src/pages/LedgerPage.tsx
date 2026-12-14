@@ -348,36 +348,48 @@ export const LedgerPage: React.FC = () => {
                     ? walletMap.get(tx.toAccountId)
                     : undefined;
 
+                  const isAdjustment = tx.type === "adjustment";
+                  const isAdjMinus = isAdjustment && tx.categoryId === "adj_minus";
                   const isDebtRepay = isDebtRepaymentTransfer(tx, walletMap);
-                  const iconName = isDebtRepay
-                    ? "credit-card"
-                    : tx.type === "transfer"
-                      ? "transfer"
-                      : cat?.icon || "tag";
-                  const iconColor = isDebtRepay
-                    ? "#E11D48"
-                    : tx.type === "transfer"
-                      ? "#0284C7"
-                      : cat?.color || "#64748B";
+                  const iconName = isAdjustment
+                    ? "wallet"
+                    : isDebtRepay
+                      ? "credit-card"
+                      : tx.type === "transfer"
+                        ? "transfer"
+                        : cat?.icon || "tag";
+                  const iconColor = isAdjustment
+                    ? "#D97706"
+                    : isDebtRepay
+                      ? "#E11D48"
+                      : tx.type === "transfer"
+                        ? "#0284C7"
+                        : cat?.color || "#64748B";
                   const title =
                     tx.note ||
-                    (tx.type === "transfer"
-                      ? `${fromWallet?.name || "Ví"} → ${toWallet?.name || "Ví"}`
-                      : cat?.name || "Giao dịch");
-                  const subtitle = isDebtRepay
-                    ? `Trả nợ · ${fromWallet?.name || "?"} → ${toWallet?.name || "?"}`
-                    : tx.type === "transfer"
-                      ? `${fromWallet?.name || "?"} → ${toWallet?.name || "?"}`
-                      : `${cat?.name || "Khác"} · ${fromWallet?.name || "Ví"}`;
+                    (isAdjustment
+                      ? "Điều chỉnh số dư ví"
+                      : tx.type === "transfer"
+                        ? `${fromWallet?.name || "Ví"} → ${toWallet?.name || "Ví"}`
+                        : cat?.name || "Giao dịch");
+                  const subtitle = isAdjustment
+                    ? `Điều chỉnh số dư · ${fromWallet?.name || "Ví"}`
+                    : isDebtRepay
+                      ? `Trả nợ · ${fromWallet?.name || "?"} → ${toWallet?.name || "?"}`
+                      : tx.type === "transfer"
+                        ? `${fromWallet?.name || "?"} → ${toWallet?.name || "?"}`
+                        : `${cat?.name || "Khác"} · ${fromWallet?.name || "Ví"}`;
 
-                  const amountClass =
-                    tx.type === "income"
+                  const amountClass = isAdjustment
+                    ? "text-amber-700"
+                    : tx.type === "income"
                       ? "text-[#059669]"
                       : tx.type === "expense" || isDebtRepay
                         ? "text-rose-600"
                         : "text-sky-600";
-                  const amountText =
-                    tx.type === "income"
+                  const amountText = isAdjustment
+                    ? `${isAdjMinus ? "-" : "+"}${formatVnd(tx.amount)}`
+                    : tx.type === "income"
                       ? `+${formatVnd(tx.amount)}`
                       : tx.type === "expense" || isDebtRepay
                         ? `-${formatVnd(tx.amount)}`

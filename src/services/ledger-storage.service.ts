@@ -238,6 +238,11 @@ export function computeWalletBalances(
       if (tx.toAccountId && balances[tx.toAccountId] !== undefined) {
         balances[tx.toAccountId] += amt;
       }
+    } else if (tx.type === "adjustment") {
+      // Giao dịch điều chỉnh số dư: adj_minus trừ bớt, ngược lại cộng thêm vào số dư ví
+      if (balances[tx.accountId] !== undefined) {
+        balances[tx.accountId] += tx.categoryId === "adj_minus" ? -amt : amt;
+      }
     }
   }
 
@@ -839,7 +844,8 @@ export class LedgerStorageService {
   }
 
   /**
-   * Thêm hoặc cập nhật thông tin ví / tài khoản (hỗ trợ ghim mặc định và cờ không tính vào tổng).
+   * Thêm hoặc cập nhật thông tin ví / tài khoản (hỗ trợ ghim mặc định, cờ không tính vào tổng
+   * và tự động ghi nhận giao dịch điều chỉnh số dư vào lịch sử nếu có `adjustTargetBalance`).
    */
   async upsertWallet(
     snapshot: LedgerSnapshot,
@@ -852,6 +858,8 @@ export class LedgerStorageService {
       color: string;
       isDefault: boolean;
       excludeFromTotal: boolean;
+      adjustTargetBalance?: number;
+      adjustNote?: string;
     }
   ): Promise<LedgerSnapshot> {
     const name = input.name.trim();
@@ -864,11 +872,17 @@ export class LedgerStorageService {
       ? snapshot.wallets.find((w) => w.id === input.id)
       : undefined;
 
+    // Nếu đang sửa ví kèm mục tiêu số dư mới, giữ nguyên initialBalance để phần chênh lệch được ghi vào lịch sử
+    const resolvedInitialBalance =
+      existing && input.adjustTargetBalance !== undefined
+        ? existing.initialBalance
+        : Math.round(input.initialBalance);
+
     const record: WalletAccount = {
       id: existing?.id ?? generateId("wallet"),
       name: name.slice(0, 48),
       kind: input.kind,
-      initialBalance: Math.round(input.initialBalance),
+      initialBalance: resolvedInitialBalance,
       icon: input.icon || "wallet",
       color: input.color || "#059669",
       isDefault: input.isDefault,
@@ -892,7 +906,70 @@ export class LedgerStorageService {
       );
     }
 
-    const next = { ...snapshot, wallets: nextWallets };
+    let nextTransactions = snapshot.transactions;
+    if (existing && input.adjustTargetBalance !== undefined) {
+      const balances = computeWalletBalances(nextWallets, snapshot.transactions);
+      const currentBalance = balances[record.id] ?? record.initialBalance;
+      const delta = Math.round(input.adjustTargetBalance) - currentBalance;
+      if (delta !== 0) {
+        const adjTx: LedgerTransaction = {
+          id: generateId("tx"),
+          type: "adjustment",
+          amount: Math.abs(delta),
+          accountId: record.id,
+          categoryId: delta > 0 ? "adj_plus" : "adj_minus",
+          note: (input.adjustNote?.trim() || "Điều chỉnh số dư ví").slice(0, MAX_NOTE_LENGTH),
+          occurredOn: new Date().toLocaleDateString("en-CA"),
+          createdAt: now,
+          updatedAt: now,
+        };
+        nextTransactions = [adjTx, ...snapshot.transactions];
+      }
+    }
+
+    const next = { ...snapshot, wallets: nextWallets, transactions: nextTransactions };
+    await this.saveSnapshot(next);
+    return next;
+  }
+
+  /**
+   * Điều chỉnh số dư thực tế của ví về mức `targetBalance` bằng cách ghi một giao dịch `"adjustment"`
+   * vào lịch sử (không tính vào tổng thu/chi tháng).
+   */
+  async adjustWalletBalance(
+    snapshot: LedgerSnapshot,
+    input: {
+      walletId: string;
+      targetBalance: number;
+      note?: string;
+      occurredOn?: string;
+    }
+  ): Promise<LedgerSnapshot> {
+    const wallet = snapshot.wallets.find((w) => w.id === input.walletId && !w.deletedAt);
+    if (!wallet) {
+      throw new Error("Không tìm thấy ví cần điều chỉnh.");
+    }
+    const balances = computeWalletBalances(snapshot.wallets, snapshot.transactions);
+    const currentBalance = balances[wallet.id] ?? wallet.initialBalance;
+    const delta = Math.round(input.targetBalance) - currentBalance;
+    if (delta === 0) {
+      return snapshot;
+    }
+
+    const now = new Date().toISOString();
+    const adjTx: LedgerTransaction = {
+      id: generateId("tx"),
+      type: "adjustment",
+      amount: Math.abs(delta),
+      accountId: wallet.id,
+      categoryId: delta > 0 ? "adj_plus" : "adj_minus",
+      note: (input.note?.trim() || "Điều chỉnh số dư ví").slice(0, MAX_NOTE_LENGTH),
+      occurredOn: input.occurredOn || new Date().toLocaleDateString("en-CA"),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const next = { ...snapshot, transactions: [adjTx, ...snapshot.transactions] };
     await this.saveSnapshot(next);
     return next;
   }
@@ -1063,6 +1140,7 @@ export class LedgerStorageService {
       sourceAccountId: string;
       targetAccountId?: string;
       autoCreateDebtWallet?: boolean;
+      initialDebtAmount?: number;
       categoryId?: string;
       totalTerms?: number;
       paidTerms?: number;
@@ -1080,7 +1158,11 @@ export class LedgerStorageService {
     }
 
     const amount = Math.max(0, Math.round(input.amount || 0));
-    if (input.kind !== "revolving_credit" && amount <= 0) {
+    const initialDebtAmount =
+      input.initialDebtAmount && input.initialDebtAmount > 0
+        ? Math.round(input.initialDebtAmount)
+        : undefined;
+    if (input.kind !== "revolving_credit" && amount <= 0 && !initialDebtAmount) {
       throw new Error("Số tiền định kỳ phải lớn hơn 0.");
     }
 
@@ -1110,7 +1192,8 @@ export class LedgerStorageService {
     ) {
       const remainingTerms =
         totalTerms && totalTerms > 0 ? Math.max(0, totalTerms - (paidTerms ?? 0)) : 1;
-      const remainingDebt = remainingTerms * amount;
+      const remainingDebt =
+        initialDebtAmount !== undefined ? initialDebtAmount : remainingTerms * amount;
       const newWalletId = generateId("wallet");
       const debtWallet: WalletAccount = {
         id: newWalletId,
